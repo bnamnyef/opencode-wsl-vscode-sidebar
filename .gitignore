@@ -1,0 +1,26 @@
+# Dependencies (also ignore a symlinked node_modules)
+node_modules/
+node_modules
+
+# Build outputs
+dist/
+release/
+*.vsix
+*.tsbuildinfo
+
+# Test and coverage artifacts
+.vscode-test/
+coverage/
+
+# Logs
+*.log
+
+# Editor and OS files
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local research and history (not part of the extension)
+/ref/
+/_history/
+/variants/

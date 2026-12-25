@@ -1,0 +1,135 @@
+{
+  "name": "opencode-projects",
+  "displayName": "OpenCode Projects",
+  "description": "Show OpenCode projects and sessions in WSL and open a session in a new terminal.",
+  "version": "0.1.0",
+  "publisher": "lobmag",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "extensionKind": [
+    "ui"
+  ],
+  "categories": [
+    "Other"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": false
+  },
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onView:opencodeProjects.projects"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "opencodeProjects",
+          "title": "OpenCode",
+          "icon": "media/opencode.svg"
+        }
+      ]
+    },
+    "views": {
+      "opencodeProjects": [
+        {
+          "id": "opencodeProjects.projects",
+          "name": "Projects",
+          "type": "tree"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "opencodeProjects.openSession",
+        "title": "Open Session",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencodeProjects.openSessionPicker",
+        "title": "Open Session...",
+        "category": "OpenCode",
+        "icon": "$(search)"
+      },
+      {
+        "command": "opencodeProjects.openMoreSessions",
+        "title": "Show More Sessions",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencodeProjects.refresh",
+        "title": "Refresh Sessions",
+        "category": "OpenCode",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "opencodeProjects.retry",
+        "title": "Retry Connection",
+        "category": "OpenCode"
+      },
+      {
+        "command": "opencodeProjects.toggleShowAll",
+        "title": "Toggle Show All Projects",
+        "category": "OpenCode"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "opencodeProjects.openSession",
+          "when": "false"
+        },
+        {
+          "command": "opencodeProjects.openMoreSessions",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "opencodeProjects.openSessionPicker",
+          "when": "view == opencodeProjects.projects",
+          "group": "navigation@1"
+        },
+        {
+          "command": "opencodeProjects.refresh",
+          "when": "view == opencodeProjects.projects",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "OpenCode Projects",
+      "properties": {
+        "opencodeProjects.distro": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "WSL distribution name used for OpenCode discovery and terminals. Leave empty to use the default WSL distribution."
+        },
+        "opencodeProjects.opencodePath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Absolute path to the `opencode` executable inside WSL. Leave empty to resolve it once through a WSL login shell."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/core/*.test.ts\" \"test/architecture.test.ts\"",
+    "check": "npm run typecheck && npm test",
+    "bundle": "node esbuild.mjs",
+    "package": "npm run check && npm run bundle && node -e \"require('node:fs').mkdirSync('release',{recursive:true})\" && vsce package --no-dependencies --allow-missing-repository -o release/opencode-projects.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/vscode": "1.100.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  }
+}
