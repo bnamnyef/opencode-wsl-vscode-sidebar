@@ -1,0 +1,482 @@
+# opencode-vscode 实施计划
+
+- 状态：待实施（已经过 11 份独立方案 + 5 份交叉审阅收敛）
+- 日期：2026-12-25
+- 项目目录：`/home/lobmag/projects/opencode-vscode`
+- 行为参考：`/home/lobmag/projects/opencode-projects-sidebar`（OpenCode TUI 插件）
+- 目标环境：Windows 侧 VS Code（本地 UI 扩展宿主）+ WSL 内的 OpenCode 2.6.7
+
+## 1. 目标
+
+做一个 VS Code 扩展，在 Activity Bar 的原生树里展示 OpenCode 的
+
+```text
+Projects
+  项目 A                       2h
+    会话 1                     2h
+    会话 2                     5h
+  项目 B                       1d
+  …
+  Show all 59 projects
+```
+
+点击会话时，**只打开一个新的 VS Code 集成终端，并直接进入该会话**。不打开会话内容页，不修改会话，不弹出 webview。
+
+主链路：
+
+```text
+Windows VS Code 侧栏
+  → 通过 wsl.exe 读取 WSL 内的 OpenCode 服务地址/密码
+  → Windows 扩展宿主直连 127.0.0.1 的 OpenCode HTTP/SSE 服务
+  → 点击会话 → wsl.exe 在指定目录启动 opencode --session <id> 的新终端
+```
+
+## 2. 范围
+
+### 2.1 第一版要做
+
+- 原生 `TreeView`：Projects → sessions，放在 Activity Bar 的 OpenCode 容器中。
+- 默认显示最近 6 个项目；项目折叠时最多 3 条会话，展开时最多 10 条。
+- 拉取全部非归档根会话，保证 `Show all` 名副其实。
+- 当前项目置顶并自动展开；用户手动折叠后保持折叠，直到当前项目变化。
+- 展开/折叠状态、`Show all` 状态持久化。
+- 会话运行状态点、相对时间、tooltip。
+- `… N more` 用 QuickPick 列出该项目会话，选择后启动终端。
+- 点击会话：启动前校验会话存在；打开新的 WSL 集成终端进入该会话。
+- 加载、空、首次连接失败、离线保留旧数据等状态与 Retry 入口。
+- 两个设置：WSL 发行版、WSL 内 `opencode` 路径覆盖。
+- 打包为 VSIX，安装到 Windows VS Code。
+
+### 2.2 第一版不做
+
+- 会话内容/聊天记录展示、webview、Markdown 渲染。
+- 发消息、权限审批、中断执行。
+- 新建、重命名、归档、删除会话。
+- 工作区文件夹 → WSL 路径映射。
+- 推断用户在终端 TUI 里切换到了哪个会话（扩展只看得到自己启动/聚焦的终端，不能可靠知道 TUI 内部导航）。
+- 自动启动/重启 OpenCode 服务。
+- 多发行版聚合同一会话、远程服务器、SSH、隧道/中继。
+- 目录树搜索框、自定义快捷键、通知中心、状态栏。
+- Windows UI 自动化测试、CI、Marketplace 发布。
+
+## 3. 已验证事实（OpenCode 2.6.7）
+
+这些事实来自本轮实测与文档核对，实现时以此为准：
+
+- 服务注册文件：`~/.local/state/opencode/service.json`，包含 `{id, version, url, pid, password}`。当前 URL 为 `http://127.0.0.1:49374`，端口可能随重启变化，不能硬编码。
+- 鉴权：HTTP Basic，用户名固定 `opencode`，密码来自 `service.json`。
+- 当前 WSL 使用 `networkingMode=mirrored`；Windows 的 `curl.exe` 已验证可访问 WSL 服务，SSE `/api/event` 也可从 Windows 接收。
+- 会话列表：
+  ```http
+  GET /api/session?limit=200&order=desc&parentID=null&archived=false
+  ```
+  - 返回 `{ data: Session[], cursor: { previous, next } }`，跨所有项目返回。
+  - `parentID=null` 只返回根会话；不传会包含子会话。
+  - 当前库约有 545 条会话、473 个根会话；`limit=10000` 可一次返回全部，且游标可继续翻页。
+  - 200 条窗口会隐藏更老的项目，因此第一版必须翻页拉全量根会话。
+- 项目列表：`GET /api/project` 返回裸数组（不是 `{data}`）。当前约 69 个 project ID、59 个 canonical 路径，其中包含 `{id:"global", canonical:"/"}`。很多项目没有 `name`，名称回退到 canonical 的 basename。
+- 分组必须在 canonical 路径上，而不是 projectID 上：同一 checkout 可能对应多个 projectID。会话的项目取 `session.projectID → project.canonical`，缺失时回退 `session.location.directory`。
+- 运行状态：`GET /api/session/active` 返回 `{data: {<sessionID>: {type: "running"}}}`。
+  - 这是运行状态的唯一权威来源。
+  - 它包含子会话，必须与可见的根会话 ID 取交集。
+  - 不能用 `outcome`、`time.idle`、`time.busy` 推断“正在运行”。
+- 事件流：`GET /api/event`
+  - 只订阅需要的类型，使用**重复的** `types=` 查询参数；逗号分隔会返回 400。
+  - 不订阅时约 75 事件/秒，主要是 `session.text.delta` / `reasoning.delta`，会淹没慢消费者。
+  - 已验证可用的事件类型：`session.created`、`session.renamed`、`session.deleted`、`session.archived`、`session.unarchived`、`session.moved`、`session.execution.started`、`session.execution.succeeded`、`session.execution.failed`、`session.execution.interrupted`、`project.updated`。
+  - 帧格式为 `data: <JSON>\n\n` 加 `: heartbeat` 注释；没有 `event:` 行。事件对象为 `{id, created, type, location?, data, durable?}`。
+  - 事件流是 live-only，不重放；重连后必须全量对账。
+- 终端命令：
+  - `wsl.exe -d <distro> --cd <dir> -- opencode --version` 在非登录环境下会失败：`opencode` 位于 `~/.local/bin/opencode`，不在非交互 PATH 中。
+  - 绝对路径 `/home/lobmag/.local/bin/opencode` 已验证可用（`--` 和 `--exec` 均可）。
+  - `opencode --help` 明确说明：`--session <id>` 会继续已有会话，**ID 不存在时会新建会话**。所以点击时必须先校验 ID 仍存在。
+  - 同一会话同时开两个 TUI 客户端是否安全尚未验证，必须在写 UI 前做限时验证。
+- 工具链：WSL 内有 Node 24、npm、pnpm；`node --test` 可直接运行 `.ts` 测试（现有插件 11 个测试可零依赖运行）。Windows 侧已安装 VS Code 1.143，Windows 扩展目录为 `/mnt/c/Users/admin/.vscode/extensions`，Windows `code.cmd` 可安装 VSIX。
+
+## 4. 关键决策
+
+### 4.1 点击会话：每次新开终端，但先验证安全性
+
+用户选择 B：“只打开一个新终端并进入该会话”。默认实现为**每次点击创建一个新终端**，不复用。
+
+但同一会话是否允许多个 TUI 同时接入尚未证明，所以设一个前置验证（见第 8 节 S1）：
+
+- 验证通过：保持“每次点击新开终端”。
+- 验证失败（出现输入争抢、重复执行、消息丢失、退出一个影响另一个等）：改为**每个会话只保留一个由扩展管理的活动终端**，再次点击聚焦已有终端；关闭后再点才新建。并向用户明确说明这是基于安全性对 B 的收窄。
+
+无论哪种情况，都加一个很短的重复点击防抖（例如同一会话 500 ms 内只响应一次）。
+
+### 4.2 启动前校验会话存在
+
+- 点击时先 `GET /api/session/{id}`（并在本地校验 `id` 格式，例如 `^ses_[A-Za-z0-9_-]+$`）。
+- 返回 404/不存在：不启动，提示“会话已不存在”，并触发刷新。
+- 服务离线：也不启动终端（无法确认 ID 是否仍然存在，可能误建新会话），提示先恢复连接。
+- 校验与启动之间仍有一个很小的竞态窗口，接受此限制。
+
+### 4.3 数据窗口：翻页拉全量
+
+- 会话列表使用 `limit=1000`（或类似合理页大小）并跟随 `cursor.next` 翻页直到为空，带一个安全上限（例如总条数上限，超过则在侧栏显示截断提示）。
+- 保留客户端过滤：丢弃 `parentID` 为真的会话、`time.archived !== undefined` 的会话、空 key 和 `/`。
+- `Show all N projects` 的 N = 至少有一条合格根会话的项目数，不包含零会话项目和 global。
+- 仍保留 6/3/10 的显示限制；这些是展示规则，不影响全量数据。
+
+### 4.4 “当前项目”的唯一定义
+
+- 当前项目 = **本次 VS Code 窗口中最后从该侧栏启动的会话所在项目**。
+- 按工作区持久化（记录 lastSessionID，项目由快照推导；会话消失则回退）。
+- 当前项目置顶并自动展开；没有记录时按最近更新时间排序，自动展开最上面的项目，但不标记为“当前”。
+- 不跟踪编辑器焦点，不跟踪终端焦点，不推断终端内导航，不做 Windows/WSL 路径匹配。
+- 会话在项目内只按 `time.updated` 倒序；不给会话做“当前”置顶/高亮。
+- 当前项目变化时树可以重排（这是 TUI 插件的置顶语义）；焦点切换、选中、定时刷新不引起重排。
+
+### 4.5 `… N more`
+
+- 只在项目展开且 `hidden > 0` 时出现。
+- 点击打开 QuickPick，列出该项目的全部会话（最新在前，显示相对时间和运行状态），不限于被截断的几条；选中后走同一套“校验 + 启动终端”逻辑。
+- 不在树内联展开全部会话：会突破 10 条限制，项目会话很多时树会变得不可用。
+
+## 5. 技术设计
+
+### 5.1 扩展形态
+
+- 暂定标识：publisher `lobmag`，extension name `opencode-projects`，显示名 “OpenCode Projects”。
+- `extensionKind: ["ui"]`：必须在 Windows 本地扩展宿主运行，即使当前窗口是 Remote-WSL 也优先本地执行。
+- `main: "./dist/extension.js"`；`engines.vscode: "^1.100.0"`（以本机 VS Code 1.143 为准，`@types/vscode` 与 `engines` 对齐）。
+- 视图容器放 Activity Bar，视图类型为 `tree`，视图名 `Projects`；通过 `onView:opencodeProjects.projects` 激活，不打开侧栏就不调用 `wsl.exe`。
+- 不使用 webview，不引入运行时 npm 依赖。
+
+### 5.2 连接与发现（`wsl.ts` + `api.ts`）
+
+- 设置 `opencodeProjects.distro`：空字符串表示使用 WSL 默认发行版；显式设置时所有调用都带 `-d <distro>`。
+- 读取服务信息：
+  ```text
+  wsl.exe [-d <distro>] --exec sh -c 'cat "${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service.json"'
+  ```
+  解析 JSON 后调用 `GET /api/info` 校验服务身份/连通性；缓存到内存。
+- 解析 `opencode`：
+  - 设置 `opencodeProjects.opencodePath` 非空时直接使用，并校验为 WSL 内绝对路径。
+  - 否则用登录 shell 解析一次：
+    ```text
+    wsl.exe [-d <distro>] --exec bash -lc 'command -v opencode'
+    ```
+    返回 `/home/lobmag/.local/bin/opencode` 之类的绝对路径。
+- 读取服务文件、解析二进制路径都用 `child_process.execFile`，传参数数组；设置 10–15 秒超时；不要拼接 shell 字符串。
+- HTTP 用 Node 内置 `http`/`https` 模块（避免代理与流式响应意外），放在 `api.ts`；Basic auth header 为 `Authorization: Basic base64("opencode:<password>")`。
+- `wsl.ts` 负责“如何发现”（进程执行、读 `service.json`、解析 `opencode` 路径、用 `GET /api/info` 校验并缓存 + `invalidate`）；`api.ts` 只做传输（单次请求/翻页/预检/打开单条 SSE 连接，不做重连）。
+- 不在日志、通知、错误对象、tooltip、设置中输出密码或 Authorization 值。
+- 需要重新发现的时机：激活、手动刷新、401、连接被拒、SSE 断开、`service.json` 指向的服务不可达；这些时机由 `coordinator.ts` 调度，重新发现失败时保留旧快照并显示离线状态。
+
+### 5.3 快照与刷新状态机（`coordinator.ts`）
+
+状态：`discovering → loading → live ⇄ degraded`，另有 `error`（首次加载失败）。
+
+- 定时器归属：本节所有网络/连接/刷新定时器（事件去抖、重连退避、心跳看门狗、周期对账）都由 `coordinator.ts` 统一持有；`api.ts` 只做单次连接和单请求超时，不含退避/看门狗。相对时间的本地 60 秒重绘是 `tree.ts` 的 UI 定时器，不触发任何请求。
+- 一次快照并发请求：会话（翻页合并）、项目、`/api/session/active`。
+- 仅当请求代号仍是最新时才原子提交；旧请求结果直接丢弃。
+- `runningIDs = active IDs ∩ 快照中的可见根会话 IDs`。
+- 单飞刷新：刷新中再来事件只标脏，当前刷新完成后再补一次；SSE 事件去抖 500 ms。
+- 事件处理：
+  - 只订阅 3 节列出的事件；`session.execution.*` 等所有相关事件都视为“需要重新对账”，不做本地乐观 running 更新。
+  - 连接建立/重连收到 `server.connected` → 全量对账并清除重连退避。
+  - 断流：1s → 2s → 4s … 上限 30s 的指数退避 + 抖动；重连成功后重新订阅并全量对账。
+  - 心跳看门狗：约 60–90 秒没有任何字节则主动断开重连。
+  - 兜底对账：`live` 时每 60 秒一次；`degraded` 时每 15 秒一次；窗口重新获得焦点时也可触发一次。
+  - 相对时间用本地 60 秒定时器重绘，不请求服务。
+- 不订阅 `session.text.delta` / `reasoning.delta` 等高频内容事件。
+- 页面加载期间保留旧树；新快照成功后一次性替换，不闪空、不重置滚动位置。
+
+### 5.4 数据归一与行模型（`contract.ts` + `model.ts` + `presenter.ts`）
+
+- `contract.ts` 是唯一理解线上 JSON 的地方（`/api/session`、`/api/project`、`/api/session/active`、`/api/event`、`/api/info`），负责归一化：
+  - `SessionLike` 至少需要：`id`、`projectID`、`parentID?`、`title?`、`location.directory`、`time.updated`、`time.archived?`。
+  - `ProjectLike`：`id`、`canonical`、`name?`。
+  - 过滤 `parentID` 为真、`time.archived !== undefined`、空 key 与 `/`。
+  - `assembleSnapshot` 纯函数：跨页按 session id 去重、安全上限/截断标记、`runningIDs = active IDs ∩ 快照中的根会话 IDs`。裸线上响应不离开 `contract.ts`。
+- `model.ts` 保留现有插件的纯函数语义，尽量少改：
+  - `basename`、`timeAgo`、`mergeSessions`、`groupSessions`、`buildSidebarModel` 尽量原样移植。
+  - 分组 key 用 canonical 路径，不用 projectID。
+  - 每个项目内会话按 `time.updated` 倒序；项目按 `updated` 倒序；当前项目置顶。
+  - `timeAgo` 保持原格式：`now`、`Nm`、`Nh`、`Nd`、`Nmo`、`Ny`。
+  - 只增加领域类型与少量纯函数：`lastSessionID → 当前项目 key`、全量数据下的 hidden 计数。
+  - 不把树行标签、图标、tooltip、QuickPick 结构或线上 DTO 塞进 `model.ts`。
+- `presenter.ts` 负责纯视图行（不导入 `vscode`）：
+  - 项目行、会话行、`… N more` 行、底部切换行、状态行（首次失败/离线/重试）的稳定 id、标签、相对时间、图标种类与动作 ID。
+  - 项目内“全部会话”与全局 QuickPick 的行数据。
+  - 运行状态仅影响图标和 tooltip，不影响排序。
+
+### 5.5 侧栏（`tree.ts`）
+
+使用 `window.createTreeView`（不是只注册 `TreeDataProvider`），以便设置 `message`、`description`/`badge` 并调用 `reveal`。`presenter.ts` 决定“有哪些行、id 和动作是什么”，`tree.ts` 只负责把行描述映射成 `TreeItem`、维护视图状态、处理用户展开/折叠回写和 `reveal`。
+
+- 项目行：
+  - `label` = 项目名称（`project.name?.trim()` 优先，否则 `basename(canonical)`；同名项目用 tooltip 中的 canonical 区分）。
+  - `description` = `timeAgo(group.updated)`。
+  - `tooltip` = canonical 路径。
+  - `collapsibleState` = 按本项目的展开状态；点击/Enter 只做展开或折叠，不启动终端。
+  - 当前项目：名称前/行内加轻量标记（如 `●` 或 `ThemeIcon` 强调色），并在排序中置顶。
+- 会话行：
+  - `label` = 清理控制字符后的标题，空标题显示 `(untitled)`。
+  - `description` = 相对时间。
+  - `iconPath`：运行中 `ThemeIcon("circle-filled", "charts.green")`（或等效强调色）；空闲用更淡的圆点图标。
+  - `tooltip`：完整标题、项目路径、运行状态、操作提示。
+  - `command` = 内部命令 `opencodeProjects.openSession`，参数包含 session ID。
+  - 不要用 `onDidChangeSelection` 启动终端：键盘上下移动选中行不能开终端。
+- 合成行：
+  - `… N more`：仅在项目展开且 `hidden > 0` 时作为项目子节点；点击打开该项目 QuickPick。
+  - 底部 `Show all N projects` / `Show recent 6`：仅当 `totalProjects > 6`；点击切换 `showAll` 并持久化。
+- 运行状态、相对时间、选中/展开的刷新均保持节点 `id` 稳定（例如 `project:<canonical>`、`session:<id>`、`more:<canonical>`、`footer:showAll`），避免树状态丢失。
+- 加载/错误/空：
+  - 首次加载：`TreeView.message = "Loading sessions…"`（或等价文案）。
+  - 首次失败：树里显示可点击的 `OpenCode unavailable · Retry` 行，tooltip 放简短错误原因；不弹模态框。
+  - 空：`No recent sessions`。
+  - 已有数据后失败：保留旧树，在顶部加 `Offline — showing last loaded sessions · Retry` 行。
+- 展开/折叠实现注意点：
+  - 监听 `TreeView.onDidExpandElement` / `onDidCollapseElement`，把**用户操作**写入持久化展开集合。
+  - 用 `reveal(currentProjectNode, { expand: true, focus: false, select: false })` 在初始加载或当前项目变化时展开当前项目；给程序触发的展开/折叠加标记，避免覆盖用户偏好。
+  - 当前项目被用户手动折叠后，后续刷新和定时重绘不得再次展开；当前项目变化后再自动展开。
+  - 这个交互在 VS Code 原生树里最容易出问题，必须作为手工验收项。
+
+### 5.6 终端启动（`launch.ts` + `terminal.ts`）
+
+启动流程拆成两层：
+
+- `core/launch.ts`：纯函数 `buildLaunchSpec(session, distro, opencodePath)` 生成终端名与 argv；共享用例 `openSession` 负责 ID 校验、点击去抖、存在性预检、构造启动规格、调用端口 `{ sessionExists, openTerminal, recordOpened, now }`，返回 `opened | invalid | missing | offline | failed` 等类型化结果。树、项目 QuickPick、全局 QuickPick 都只调用它。
+- `vscode/terminal.ts`：实现 `openTerminal(spec)`（`createTerminal` + `show`，以及 S1 失败时的聚焦复用映射）；不读 API、不写持久化。
+- `vscode/commands.ts`：注册/委托命令入口，把结果转成用户提示；实现 `recordOpened`，仅当终端成功创建并 `show()` 后写 `workspaceState.lastSessionID`。
+
+默认策略（通过 S1 后）：
+
+```ts
+const terminal = window.createTerminal({
+  name: `OpenCode · ${sanitizedTitle}`,
+  shellPath: wslExePath, // path.join(process.env.SystemRoot!, "System32", "wsl.exe")
+  shellArgs: [
+    ...(distro ? ["-d", distro] : []),
+    "--cd", session.location.directory,
+    "--exec", opencodePath,
+    "--session", session.id,
+  ],
+  cwd: Uri.file(os.homedir()), // 本地 Windows 路径，避免 Remote-WSL 把终端建到远端
+  isTransient: true,
+  iconPath: new ThemeIcon("terminal"),
+});
+terminal.show();
+```
+
+- `opencodePath` 必须是 WSL 内绝对路径；`session.id` 已通过正则与存在性校验；目录来自会话的 `location.directory`（会话可能位于 worktree，不一定是项目根）。
+- 所有参数分别传递，不拼 shell 命令、不调用 `sendText`、不把标题/密码放入命令。
+- `cwd` 传本地 `Uri.file(...)` 是让 Remote-WSL 窗口也把终端建在 Windows 侧的关键；本机默认窗口也应验证不出现多余行为。
+- 终端名称中的标题要去除换行/控制字符并截断；重名由 VS Code 自行处理即可。
+- 启动失败（`createTerminal` 抛错、二进制/目录不存在由终端退出码暴露）给短提示，不自动重试。
+- 若 S1 失败，启用备用策略：`Map<sessionID, Terminal>` 记录扩展创建的终端；`onDidCloseTerminal` 清理；再次点击时 `show()` 已有终端，不新建；发行版或 `opencodePath` 改变时清空映射。
+
+### 5.7 命令、配置与持久化
+
+命令（名称可微调，ID 固定下来后写入 README）：
+
+- `opencodeProjects.openSession`（内部命令，树节点调用；不出现在命令面板也可）
+- `opencodeProjects.openSessionPicker`：全局 QuickPick，列出所有已加载会话（可搜索，显示项目/时间/运行状态），选择后启动终端；作为 TUI 插件 `Ctrl+O` / `open.menu` 在 VS Code 里的轻量等价物。
+- `opencodeProjects.refresh`
+- `opencodeProjects.retry`
+- `opencodeProjects.toggleShowAll`
+
+设置：
+
+- `opencodeProjects.distro`：string，默认 `""`；空 = WSL 默认发行版。
+- `opencodeProjects.opencodePath`：string，默认 `""`；空 = 自动解析；非空必须是 WSL 内绝对路径。
+
+持久化：
+
+- `globalState`：`expanded`（canonical key 数组）、`showAll`。
+- `workspaceState`：`lastSessionID`（用于推导当前项目）。只由 `commands.ts` 的 `recordOpened` 适配器在终端成功创建并 `show()` 后写入；当前项目每次由 `model.ts` 从它 + 当前快照推导，不单独落盘。
+- 设置与 Memento 由 `extension.ts` 读取并注入；`src/core/*` 不直接接触 `vscode` 或 `Memento`。
+- 不读写 TUI 插件的 `lobmag.projects-sidebar.prefs`。
+- 服务密码只存在内存，绝不进设置/状态/日志。
+
+## 6. 项目结构
+
+经 3 个子代理独立提案 + 交叉讨论后收敛为以下结构。
+
+```text
+opencode-vscode/
+├── package.json             扩展清单、命令、视图、设置、scripts
+├── tsconfig.json
+├── esbuild.mjs              单文件扩展打包脚本
+├── .vscodeignore
+├── .gitignore
+├── README.md                安装、使用、限制、故障排查
+├── PLAN.md                  本文件
+├── media/
+│   └── opencode.svg         Activity Bar 图标
+├── src/
+│   ├── core/                纯逻辑与 Node-only 能力：禁止导入 vscode
+│   │   ├── model.ts         领域类型 + 移植的分组/排序/限制/timeAgo + 当前项目推导
+│   │   ├── prefs.ts         展开/Show all/折叠当前项目 的状态迁移与存储值校验
+│   │   ├── presenter.ts     纯行模型：树与 QuickPick 的 id/标签/图标种类/动作/合成行
+│   │   ├── contract.ts      线上 DTO、字段归一化、assembleSnapshot（过滤/去重/上限/running 交集）
+│   │   ├── sse.ts           纯增量 SSE 解析（分块、CRLF、心跳、多行 data）
+│   │   ├── api.ts           单次请求：Basic HTTP、游标翻页、会话预检、打开单条 SSE 连接（不重连）
+│   │   ├── wsl.ts           wsl.exe 执行、service.json/opencode 路径解析、/api/info 校验与缓存
+│   │   ├── launch.ts        纯启动规格 + 共享 openSession 用例（校验、去抖、预检、启动、记录）
+│   │   └── coordinator.ts   唯一网络/连接/刷新定时器所有者：单飞、去抖、重连、看门狗、对账
+│   └── vscode/              唯一允许导入 vscode 的目录
+│       ├── extension.ts     组合根：读设置、构造并注入适配器、dispose
+│       ├── commands.ts      命令注册/委托、消息提示、recordOpened 写入 workspaceState
+│       ├── tree.ts          TreeDataProvider/TreeView：渲染、展开回写、reveal、message、相对时间重绘
+│       ├── pickers.ts       项目内与全局 QuickPick 适配；只返回选择，不直接启动
+│       └── terminal.ts      openTerminal：createTerminal/show、本地 cwd、S1 备用复用表
+├── test/
+│   ├── architecture.test.ts 扫描 src/core，禁止 vscode 导入
+│   ├── core/
+│   │   ├── model.test.ts
+│   │   ├── prefs.test.ts
+│   │   ├── presenter.test.ts
+│   │   ├── contract.test.ts
+│   │   ├── sse.test.ts
+│   │   ├── api.test.ts
+│   │   ├── wsl.test.ts
+│   │   ├── launch.test.ts
+│   │   └── coordinator.test.ts
+│   └── support/
+│       ├── builders.ts      session/project/snapshot/prefs 构造器
+│       └── fakes.ts         可控时钟/定时器、假 API/SSE/发现/终端端口
+├── dist/extension.js        构建产物（gitignore）
+└── release/                 VSIX 产物（gitignore）
+```
+
+### 6.1 依赖方向与职责边界
+
+- `src/vscode/*` 可以导入 `src/core/*`；`src/core/*` 永远不导入 `vscode`、`src/vscode/*` 或 `extension.ts`。由 `test/architecture.test.ts` 扫描强制。
+- `src/core` 全部可以在 Node 24 下用 `node --test` 运行；Node-only 的 `api.ts` / `wsl.ts` 也不接触 VS Code API。
+- `model.ts` 尽量保持与 TUI 插件一致：领域类型、分组/排序/显示限制/`timeAgo` 和“lastSessionID → 当前项目”。线上 DTO 不进 `model.ts`，行标签/图标不进 `model.ts`。
+- `contract.ts` 是唯一理解线上 JSON 的地方，输出归一化后的领域对象与 `assembleSnapshot` 的纯函数结果；`api.ts` 只做传输与翻页，裸线上响应不离开 `contract.ts`。
+- `sse.ts` 只做字节流 → 帧（含心跳/注释标记），不做重连；`api.ts` 的 `openEventStream` 只发起单次连接并转发 open/frame/activity/closed，不含退避或看门狗。
+- `coordinator.ts` 是唯一状态与网络定时器所有者：SSE 建立/断线重连退避、心跳看门狗、事件去抖、单飞快照刷新、请求代号、重连/周期对账、重新发现都由它调度。它只依赖注入的端口：`discover(force)`、`fetchSnapshot`、`sessionExists`、`openEventStream`、时钟/定时器。`wsl.ts` 只提供发现能力和缓存，不决定何时重新发现。
+- `launch.ts` 是共享启动用例的唯一实现：树、项目 QuickPick、全局 QuickPick 都走它。端口为 `{ sessionExists, openTerminal, recordOpened, now }`，返回类型化结果（`opened | invalid | missing | offline | failed`），不弹 UI、不导入 `vscode`。
+- `commands.ts` 是 VS Code 外壳：注册/委托命令、把启动结果转成提示；`recordOpened` 适配器只在终端成功创建并 `show()` 后写 `workspaceState.lastSessionID`。当前项目每次从它和快照推导，不另存。
+- `terminal.ts` 只实现 `openTerminal` 与 S1 备用复用映射；`tree.ts` 和 `pickers.ts` 不直接创建终端、不取数、不写持久化。
+- `presenter.ts` 输出纯行描述（项目/会话/`… N more`/底部切换/状态行 + QuickPick 行）；`tree.ts` 和 `pickers.ts` 只把图标种类、命令 ID、文本映射成 VS Code 对象。
+- `prefs.ts` 保持纯状态迁移；树适配器只上报用户展开/折叠事件，程序触发的 `reveal` 不写入用户偏好。
+- 不设 `types.ts`（领域类型随 `model.ts` 导出）、`snapshot.ts`（并入 `contract.ts`）、`discovery.ts`（并入 `wsl.ts`）、`open-session.ts`（并入 `launch.ts`）、`utils.ts` 或桶文件（barrel）。
+- 测试只覆盖 core 与纯逻辑；`src/vscode/*` 保持足够薄，由 S2 和 Windows 手工验收覆盖。所有测试共享的只有 `builders.ts` 和 `fakes.ts`，不等同于一个万能假世界。
+
+### 6.2 关键取舍（交叉讨论结论）
+
+| 议题 | 结论 |
+| --- | --- |
+| 目录扁平 vs 分层 | 采用 `src/core` + `src/vscode`，让“核心不依赖 VS Code”可被目录和测试直接约束 |
+| SSE 重连/看门狗归谁 | 全部归 `coordinator.ts`；`api.ts` 只有单条连接和单次请求超时，避免连接与对账各有一套定时器 |
+| 重新发现归谁 | `coordinator.ts` 决定何时 `discover(force)`；`wsl.ts` 提供机制和缓存 |
+| 共享启动流程放哪 | `core/launch.ts` 的 `openSession` 用例 + 端口；不在 `tree.ts`、`pickers.ts` 里重复预检和计时 |
+| 行文案/图标归谁 | `presenter.ts` 决定行模型与图标种类；`tree.ts` / `pickers.ts` 只映射成 `ThemeIcon`/命令 |
+| `model.ts` 是否大改 | 不大改；新增展示规则放 `presenter.ts`，新增线上字段归 `contract.ts` |
+| `commands.ts` 是否值得 | 保留；否则 `extension.ts` 会变成命令、提示和状态写入的杂项集合 |
+
+## 7. 工具链、构建与打包
+
+- 运行时依赖：无（只用 Node 内置模块 + `vscode` API）。
+- 开发依赖：`typescript`、`@types/vscode`（与 `engines.vscode` 对齐）、`@types/node`、`esbuild`、`@vscode/vsce`。
+- 测试：`node --test` 直接运行 `test/core/*.test.ts` 与 `test/architecture.test.ts`（Node 24 类型剥离；`test/support/*.ts` 不匹配 `*.test.ts` 通配；被测纯模块保持无 enum/namespace 等不兼容语法，相对导入可带 `.ts` 后缀）；不引入 `@vscode/test-cli`（它跑 Linux 扩展宿主，无法测试 `wsl.exe` 和 Windows 集成终端）。
+- 类型检查：`tsc --noEmit`。
+- 打包：esbuild `platform=node`、`format=cjs`、`target=node20`、`external:vscode`，输出单文件 `dist/extension.js`；`vsce package --no-dependencies`，`.vscodeignore` 排除 `src/`、`test/`、`node_modules/`、`*.map`、`dist/` 以外的源码等，只保留运行所需文件。
+- npm scripts 至少包含：`test`、`typecheck`、`bundle`、`package`。`package` 先跑测试和类型检查再打包。
+- 构建产物放 `release/` 并 gitignore。
+- 安装：把 VSIX 复制到 Windows 本地路径，用 Windows 侧 `code.cmd --install-extension <Windows路径> --force` 安装，再在 VS Code 里 Reload Window。不要用 WSL 里的 `code` 包装器（会指向 Remote-WSL/VS Code Server）。
+- 版本从 `0.1.0` 开始，只出私有 VSIX，不发布 Marketplace；`CHANGELOG.md` 可选，不阻塞第一版。
+
+## 8. 实施顺序与限时验证
+
+### S1：同一会话双 TUI 安全性（限时约 30 分钟，编码前必须做）
+
+用一次性测试会话（不发无意义消息到用户真实会话），通过最终终端命令在两个终端打开同一会话：
+
+- 两边是否显示同一会话、同一内容；
+- 在一边输入是否干扰另一边；是否出现重复执行、排队提示、消息丢失；
+- 关闭其中一个终端是否影响另一个或后台服务（服务 PID 不变）。
+
+通过 → 采用每次点击新开终端。失败 → 采用一会话一活动终端（聚焦复用），并把结论和偏差写入 README/本计划。
+
+**S1 结果（2026-12-25，通过）**：用一次性测试会话 `ses_d52822771ffeg56x7049JS2b9R` 在 tmux 中启动两个 TUI 客户端并接入同一后台服务：两边显示同一会话；分别从 A、B 发送一条短提示，两条提示与回复都同时出现在两边，没有重复执行或新会话；关闭 B 后 A 仍可用，后台服务 PID 保持 686 不变。测试会话已删除。结论：采用“每次点击新开终端”。
+
+### S2：真实 Windows 扩展宿主中的终端启动（限时约 30 分钟）
+
+用最小骨架（或 F5 Extension Development Host）从 Windows 侧调用 `createTerminal`，使用最终 argv 进入一个已知会话：
+
+- 确认进入的是原会话，不是新建会话；TUI 可交互；`--cd` 生效。
+- 验证路径含空格/非 ASCII、ID 不存在时预检返回 404 并被拦截。
+- 验证 `--exec` + 绝对路径的最终参数顺序。若 `--exec` 有兼容问题，回退到已验证的 `--` 形式，但保持参数数组、绝对路径、不拼 shell。
+- 若本机有 Remote-WSL 窗口，顺带验证终端仍创建在 Windows 本地（`cwd: Uri.file(...)`）；否则记为已知限制，不阻塞。
+
+### 实施步骤
+
+1. **骨架 + 纯模型**：`package.json`、`tsconfig`、`esbuild`、复制并跑通 `model.ts` / `prefs.ts` 与原有测试。
+2. **连接层**：`wsl.ts`（发现服务、解析二进制、校验 `/api/info`、缓存）、`sse.ts` / `contract.ts` / `api.ts`（纯解析、归一化、单次 HTTP + 游标翻页 + 单条 SSE 连接）；先让只读冒烟测试对真实服务跑通。
+3. **纵向主链路**：`coordinator.ts` 初始化快照 → `presenter.ts` + `tree.ts` 渲染项目/会话 → `launch.ts` 用例 + `terminal.ts` + `commands.ts` 点击启动终端。此时应已可在 Windows VS Code 中完成核心任务。
+4. **实时与降级**：在 `coordinator.ts` 中补齐 SSE 过滤订阅、去抖单飞刷新、运行状态点、重连退避、心跳看门狗、保底对账、重新发现、离线保留旧树、错误行/Retry。
+5. **交互补齐**：当前项目规则、展开持久化与自动展开、`Show all`、`… N more` QuickPick、全局 Open Session QuickPick、相对时间定时重绘。
+6. **打包与验收**：`vsce package` → `code.cmd` 安装 → 按第 9 节手工验收；修完问题后更新 README 并产出最终 VSIX。
+
+每一步都保持可运行；不要先做大型状态机或测试基础设施而推迟主链路。若某一步受阻超过约 30–45 分钟，先记录问题并优先保住“侧栏显示 + 点击进会话”的核心可交付。
+
+## 9. 验收标准
+
+### 自动化与静态检查
+
+- `npm test` 全部通过，覆盖：
+  - 移植的 11 个 model/prefs 测试；
+  - 分组、过滤、全量 hidden 计算、当前项目排序（`model.test.ts`、`presenter.test.ts`）；
+  - 线上 JSON 归一化、快照组装与 running 交集（`contract.test.ts`）；
+  - SSE 分块/心跳/多行 data 解析（`sse.test.ts`），本地 `node:http` 服务器上的 Basic 鉴权、游标翻页、单条 SSE 连接（`api.test.ts`）；
+  - 发现参数与失败路径（`wsl.test.ts`）；启动 argv 构造（含空格/Unicode/缺省 distro）、ID 校验与 `openSession` 结果（`launch.test.ts`）；
+  - 快照单飞、事件去抖、重连/看门狗、最新代号、过期响应丢弃、重新发现与离线保留（`coordinator.test.ts`）；
+  - `test/architecture.test.ts` 确认 `src/core` 没有导入 `vscode`。
+- `npm run typecheck` 通过。
+- `vsce package` 成功，VSIX 内不含 `src/`、`test/`、`node_modules/`、sourcemap。
+
+### Windows VS Code 手工验收（必过）
+
+1. 安装 VSIX 后 Reload Window，Activity Bar 出现 OpenCode 图标；首次加载有加载提示，随后出现 Projects 树。
+2. 默认只显示 6 个项目；项目行显示名称和相对时间；折叠项目最多 3 条会话，展开最多 10 条。
+3. `Show all N projects` 能显示全部有会话的项目，N 与真实项目数一致（不是 200 条窗口下的错误数字）；可切回 `Show recent 6`。
+4. `… N more` 打开该项目 QuickPick，列出全部会话；选择后进入对应终端；Esc 不产生副作用。
+5. 点击会话：只打开一个 VS Code 集成终端，不打开编辑器页/webview；终端进入原会话且带历史；不会新建会话。
+6. 删除/失效的会话 ID 不会启动终端（被预检拦截并刷新列表）；服务离线时点击不启动并提示。
+7. 当前项目在启动会话后置顶并自动展开；用户手动折叠当前项目后，后续刷新/计时不自动展开；切换到另一个项目后新当前项目自动展开；重载窗口后恢复。
+8. 在 WSL 中触发一个有执行状态的会话：对应会话出现运行中图标，结束后消失，无需手动刷新；子会话运行不会误亮父会话。
+9. 重启 OpenCode 服务（端口/密码变化）后，侧栏自动重新发现并恢复；杀死 SSE 连接后自动重连并对账；服务停止时保留旧树并显示离线/重试状态，启动服务后 Retry 可恢复。
+10. 路径含空格、非 ASCII 字符的会话能正常开终端；终端命令中各参数未被 shell 重新解释。
+11. 日志、通知、tooltip、设置中不出现服务密码；卸载/禁用扩展后无残留进程。
+12. 若 S1 判定双 TUI 不安全：同一会话重复点击只聚焦已有终端，不产生第二个；关闭该终端后再点击才新建。
+
+## 10. 主要风险与防护
+
+| 风险 | 防护 |
+| --- | --- |
+| 非登录 PATH 找不到 `opencode`，终端秒退 | 登录 shell 解析绝对路径一次 + `--exec`/`--` 直接执行；保留 `opencodePath` 覆盖 |
+| `--session` 会新建缺失会话 | 启动前 `GET /api/session/{id}` + ID 正则；离线拒绝启动 |
+| 双 TUI 互相干扰 | 编码前 S1 验证；失败则退回复用终端并写明限制 |
+| SSE 文本增量洪水 / 断流丢事件 | 只订阅白名单类型；去抖单飞；重连全量对账；定时保底 |
+| 服务重启换端口/密码 | 发现结果只做缓存；401/断连/刷新时重读 `service.json`；不硬编码端口 |
+| 200 条窗口隐藏项目 | 游标翻页拉全量根会话；设置安全上限并提示截断 |
+| 树展开状态被刷新/定时器破坏 | 稳定节点 id；只 reveal 当前项目且仅在变化时；程序展开/折叠不写用户偏好 |
+| 运行状态误判 | 只信 `/api/session/active` 与可见根会话交集；不用 outcome/time 推断 |
+| 密码泄漏或命令注入 | 密码仅内存；参数数组；ID/路径校验；日志脱敏；不拼 shell 字符串 |
+| 范围蔓延 | 不做 transcript/webview/会话管理/工作区路径映射；当前项目只由“最后启动”决定 |
+
+## 11. 完成定义（DoD）
+
+- 产出可安装的 Windows VS Code VSIX，并能按 README 安装。
+- 第 9 节手工验收全部通过（S1 失败时按已声明的备用终端策略验收）。
+- 代码、测试、README 已就位；没有未声明的运行时依赖或遗留调试输出。
+
+## 12. 实施记录（2026-12-25）
+
+- 代码结构按第 6 节落地：`src/core/*` 9 个模块、`src/vscode/*` 5 个模块、`test/core/*` 9 个测试文件与 `test/architecture.test.ts`。
+- 核心层、运行层分别做了两份独立实现 + 第三评审 + 两份主写互审 + 合并；适配层由 C、A 各写一份，B 对比评审，C 主写合并、A 复核。
+- 验证：`npm test` 164/164 通过；`npm run typecheck` 通过；`npm run bundle` 生成 `dist/extension.js`；`npm run package` 生成 `release/opencode-projects.vsix`（35,505 字节，7 个文件，无 `src/`、`test/`、`docs/`、`ref/`、`variants/`、`PLAN.md`、sourcemap 或 `node_modules/`）。
+- VSIX 已安装到 Windows VS Code：`lobmag.opencode-projects@0.1.0`（`code.cmd --install-extension ... --force` 成功）。
+- S1 通过：同一测试会话两个 TUI 客户端同时接入，分别发送提示后两边内容一致、无重复或新会话；关闭一个后另一个仍可用，服务 PID 不变；测试会话已删除。因此采用“每次点击新开终端”。
+- S2 部分完成：PowerShell 经 `C:\Windows\System32\wsl.exe --cd /tmp/opencode --exec /home/lobmag/.local/bin/opencode --version` 返回 `opencode v2.6.7`；`GET /api/session/<不存在 ID>` 返回 404。真实 VS Code 窗口里的重载、树显示、点击会话开终端、自动展开、运行状态刷新与 Remote-WSL 本地终端仍需手工验收。
+- 参考审阅（`ref/` 10 个候选插件，3 个子代理各自全量审阅）采纳项：BiDi/不可见字符清洗、id/标题上限、离线不信 running、项目展开幂等、分页短页/空页终止与 cursor-only 续页、`service.json` 与 `/api/info` 的版本/pid 校验、`discover(true)` 取代旧 in-flight、SSE 以 `server.connected` 确认订阅、预检 offline 触发重新发现、`opencode` 可执行性验证、受信任工作区检查、dispose 清空凭据、补 `LICENSE`、`.vscodeignore` 排除 `ref/**` 与 `variants/**`。
+- 参考审阅未采纳项：乐观 running/事件 stamp、持久化离线快照、终端复用/回执、double-read 稳定性、lazy tooltip、`sendText` 字符串启动、按终端名复用、旧协议/全量 SSE、自起服务等；理由是与当前“原生树 + 点击新终端”的目标无关或会引入更大风险。
+- 参考实现未复制任何代码；`variants/` 保留为两份实现的审计记录，不进入 VSIX。
