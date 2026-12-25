@@ -1,0 +1,84 @@
+[简体中文](README.md) | English
+
+# OpenCode Projects
+
+A native VS Code sidebar that lists the projects and sessions of an OpenCode 2.x service running in WSL; clicking a session opens only a new integrated terminal attached to that session, with no chat transcript and no session modification.
+
+## Features
+
+- **Native tree view**: `Projects → project → session` in the Activity Bar, with no webview.
+- **Click to open a session**: every click opens a new integrated terminal running `opencode --session <id>` via `wsl.exe`; the session is checked for existence first so a missing ID cannot silently create a new session.
+- **Display defaults**: the 6 most recent projects; up to 3 sessions per collapsed project and 10 per expanded project; extra sessions appear as `… N more` (a QuickPick of all sessions in that project), plus a global `Open Session...` action in the view title.
+- **Current project**: the project of the last session launched from this sidebar in the current window is pinned to the top and auto-expanded; if you collapse it manually it stays collapsed until the current project changes.
+- **Running state**: derived from `/api/session/active` and reconciled with the event stream (SSE); when the service goes offline the last snapshot is kept with a retryable offline state.
+- **Other actions**: `Show all N projects` / `Show recent 6` toggle project scope, `Refresh Sessions` refreshes manually, and `Retry Connection` retries the connection.
+
+## Requirements
+
+- Windows 10/11 with VS Code `^1.100`; the extension declares `extensionKind: ["ui"]` and runs in the local Windows extension host.
+- OpenCode 2.x installed in WSL with its background service running (`~/.local/state/opencode/service.json` provides the URL and password).
+- Service details can be read through `wsl.exe`, and the Windows side can reach the service's loopback address (for example `networkingMode=mirrored`).
+- The window must be a **trusted workspace** (untrusted and virtual workspaces are not supported).
+- This extension produces a private VSIX only and is not published to the Marketplace.
+
+## Quick Start
+
+1. Build and package from the project root:
+
+   ```bash
+   npm run package
+   ```
+
+   The artifact is `release/opencode-projects.vsix`.
+
+2. Copy the VSIX to a path accessible from Windows and install it with **Windows** `code.cmd` (do not use the `code` wrapper inside WSL, which points to Remote-WSL / VS Code Server):
+
+   ```powershell
+   code.cmd --install-extension C:\path\to\opencode-projects.vsix --force
+   ```
+
+3. In VS Code, run **Developer: Reload Window**, then click the OpenCode icon in the Activity Bar to open the `Projects` view.
+
+## Settings
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `opencodeProjects.distro` | `""` | WSL distribution used for service discovery and terminals; leave empty to use the default distribution. |
+| `opencodeProjects.opencodePath` | `""` | Absolute path to the `opencode` executable inside WSL; leave empty to resolve it through a WSL login shell. |
+
+## Development
+
+Requires Node 24; there are no runtime npm dependencies — only Node built-in modules and the VS Code API.
+
+```bash
+npm test            # node --test
+npm run typecheck   # tsc --noEmit
+npm run bundle      # esbuild -> dist/extension.js
+npm run package     # tests + typecheck + bundle + VSIX
+```
+
+Source is split into `src/core/*` (pure logic and Node capabilities, must not import `vscode`) and `src/vscode/*` (VS Code adapters).
+
+## Documentation
+
+- [PLAN.md](PLAN.md): design decisions, implementation plan, and acceptance criteria.
+- [docs/specs/opencode-vscode.md](docs/specs/opencode-vscode.md): feature spec, edge cases, and verification record.
+
+## License
+
+This project is licensed under the [MIT + No Capture License (MITNC-1.1)](LICENSE): source-available, **not** an OSI open-source license. See `LICENSE` for the full terms that apply to use, distribution, and derivatives.
+
+## Acknowledgements
+
+The following projects were referenced only for design and implementation ideas; **no code was copied**. Copyright in each project belongs to its respective authors under their own licenses.
+
+- [opencode-v2-maker/opencode-v2-vscode](https://github.com/opencode-v2-maker/opencode-v2-vscode) — Sessions tree, event refresh, and `--session` launch mechanics.
+- [ascendlin/opencode-session-explorer](https://github.com/ascendlin/opencode-session-explorer) — Pure path helpers, request generations, and single-flight refresh.
+- [Great-us/opencode-history-sidebar](https://github.com/Great-us/opencode-history-sidebar) — Grouped tree model, stable node IDs, and pagination termination.
+- [amr-elzoghby/OpenCode-Native](https://github.com/amr-elzoghby/OpenCode-Native) — Input validation, request generations, and security boundaries.
+- [bmpenuelas/opencode-web-sidebar](https://github.com/bmpenuelas/opencode-web-sidebar) — `/api/info` probing and SSE timeout handling.
+- [Here-is-Daiyu/OpenCode-in-VSCode](https://github.com/Here-is-Daiyu/OpenCode-in-VSCode) — Tree item presentation and stale-response handling.
+- [anomalyco/opencode](https://github.com/anomalyco/opencode) — Official `sdks/vscode` terminal launch and bundling setup.
+- [sergwei/open-vs-code](https://github.com/sergwei/open-vs-code) — OpenCode Station: SSE reconnect backoff and state reconciliation ideas (PolyForm Shield, non-OSI; ideas only).
+- [Davide-Aristipini/opencode-v2-vscode](https://github.com/Davide-Aristipini/opencode-v2-vscode) — Executable resolution and `service.json` validation.
+- [ThinkDonk/vscode-opencode-v2](https://github.com/ThinkDonk/vscode-opencode-v2) — Terminal identity re-checks and control-character sanitization.
