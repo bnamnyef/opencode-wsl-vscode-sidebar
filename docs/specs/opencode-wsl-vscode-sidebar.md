@@ -1,13 +1,13 @@
 ---
-id: opencode-vscode
-title: OpenCode Projects VS Code 扩展
+id: opencode-wsl-vscode-sidebar
+title: OpenCode WSL Sidebar 扩展
 status: active
 created: 2026-12-25
 updated: 2026-12-25
 owner: lobmag
 ---
 
-# OpenCode Projects VS Code 扩展
+# OpenCode WSL Sidebar 扩展
 
 ## 背景与目标
 
@@ -70,9 +70,9 @@ owner: lobmag
 
 ## 实现与验证记录
 
-- 核心层（`src/core/*`）与运行层（`api/wsl/launch/coordinator`）共 164 个测试通过；`npm run typecheck` 通过；`npm run bundle` 生成 `dist/extension.js`；`npm run package` 生成 `release/opencode-projects.vsix`（35,505 字节，仅含清单、README、LICENSE、`dist/extension.js`、`media/opencode.svg`）。
+- 核心层（`src/core/*`）与运行层（`api/wsl/launch/coordinator`）共 164 个测试通过；`npm run typecheck` 通过；`npm run bundle` 生成 `dist/extension.js`；`npm run package` 生成 `release/opencode-wsl-vscode-sidebar.vsix`（仅含清单、README、LICENSE、`dist/extension.js`、`media/opencode.svg`）。
 - AC-1 至 AC-11 已由自动化测试、架构测试、bundle/VSIX 检查或真实服务只读冒烟覆盖。
-- AC-12：VSIX 已通过 Windows `code.cmd --install-extension` 安装为 `lobmag.opencode-projects@0.1.0`；真实 Windows VS Code 窗口中的重载、点击会话、当前项目自动展开、运行状态刷新和远程窗口本地终端仍需手工验收，验收通过后再勾选 AC-12 并将状态改为 done。
+- AC-12：VSIX 在更名前已通过 Windows `code.cmd --install-extension` 安装为 `lobmag.opencode-projects@0.1.0`；真实 Windows VS Code 窗口中的重载、点击会话、当前项目自动展开、运行状态刷新和远程窗口本地终端仍需手工验收，验收通过后再勾选 AC-12 并将状态改为 done。
 - S1 已用一次性测试会话验证通过（两个 TUI 同时接入同一会话、提示互相同步、关闭其中一个不影响另一个、服务 PID 不变，测试会话已删除）。
 - 参考审阅采纳项：BiDi/不可见字符清洗、id/标题上限、离线不信 running、项目展开幂等、分页短页/空页终止与 cursor-only 续页、`service.json` 与 `/api/info` 的版本/pid 校验、`discover(true)` 取代旧 in-flight、SSE 以 `server.connected` 确认订阅、预检 offline 触发重新发现、`opencode` 可执行性验证、受信任工作区检查、dispose 清空凭据。
 
@@ -80,3 +80,4 @@ owner: lobmag
 
 - 2026-12-25 初始版本，由 PLAN.md 收敛而来
 - 2026-12-25 实现核心层、运行层、VS Code 适配层并通过 164 个测试；打包 VSIX 并安装到 Windows VS Code；AC-12 待真实窗口手工验收
+- 2026-12-25 项目更名为 `opencode-wsl-vscode-sidebar`（包名、显示名、产物文件名与规格文件名同步更新）

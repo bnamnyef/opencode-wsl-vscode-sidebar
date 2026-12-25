@@ -1,4 +1,4 @@
-// @spec:opencode-vscode @ac:AC-9 @ac:AC-10 @ac:AC-12
+// @spec:opencode-wsl-vscode-sidebar @ac:AC-9 @ac:AC-10 @ac:AC-12
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import {

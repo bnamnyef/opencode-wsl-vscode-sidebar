@@ -1,4 +1,4 @@
-// @spec:opencode-vscode @ac:AC-11
+// @spec:opencode-wsl-vscode-sidebar @ac:AC-11
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readdirSync, readFileSync } from "node:fs"

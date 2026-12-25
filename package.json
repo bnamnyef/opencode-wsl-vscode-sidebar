@@ -1,7 +1,7 @@
 {
-  "name": "opencode-projects",
-  "displayName": "OpenCode Projects",
-  "description": "Show OpenCode projects and sessions in WSL and open a session in a new terminal.",
+  "name": "opencode-wsl-vscode-sidebar",
+  "displayName": "OpenCode WSL Sidebar",
+  "description": "Show OpenCode projects and sessions from WSL in a VS Code sidebar and open a session in a new terminal.",
   "version": "0.1.0",
   "publisher": "lobmag",
   "private": true,
@@ -103,7 +103,7 @@
       ]
     },
     "configuration": {
-      "title": "OpenCode Projects",
+      "title": "OpenCode WSL Sidebar",
       "properties": {
         "opencodeProjects.distro": {
           "type": "string",
@@ -123,7 +123,7 @@
     "test": "node --test \"test/core/*.test.ts\" \"test/architecture.test.ts\"",
     "check": "npm run typecheck && npm test",
     "bundle": "node esbuild.mjs",
-    "package": "npm run check && npm run bundle && node -e \"require('node:fs').mkdirSync('release',{recursive:true})\" && vsce package --no-dependencies --allow-missing-repository -o release/opencode-projects.vsix"
+    "package": "npm run check && npm run bundle && node -e \"require('node:fs').mkdirSync('release',{recursive:true})\" && vsce package --no-dependencies --allow-missing-repository -o release/opencode-wsl-vscode-sidebar.vsix"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

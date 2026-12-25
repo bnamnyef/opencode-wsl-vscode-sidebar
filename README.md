@@ -1,6 +1,6 @@
 简体中文 | [English][en]
 
-# OpenCode Projects
+# OpenCode WSL Sidebar
 
 在 Windows 侧 VS Code 的原生侧栏中列出 WSL 内 OpenCode 2.x 服务的项目与会话；点击会话只打开一个新的集成终端并直接进入该会话，不展示聊天记录、不修改会话。
 
@@ -29,12 +29,12 @@
    npm run package
    ```
 
-   产物为 `release/opencode-projects.vsix`。
+   产物为 `release/opencode-wsl-vscode-sidebar.vsix`。
 
 2. 将 VSIX 放到 Windows 可访问的路径，使用 **Windows 的** `code.cmd` 安装（不要使用 WSL 里的 `code` 包装器，它会指向 Remote-WSL / VS Code Server）：
 
    ```powershell
-   code.cmd --install-extension C:\path\to\opencode-projects.vsix --force
+   code.cmd --install-extension C:\path\to\opencode-wsl-vscode-sidebar.vsix --force
    ```
 
 3. 在 VS Code 中执行 **Developer: Reload Window**，然后点击 Activity Bar 的 OpenCode 图标打开 `Projects` 视图。
@@ -62,7 +62,7 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 ## 文档
 
 - [PLAN.md][plan]：设计决策、实施计划与验收标准。
-- [docs/specs/opencode-vscode.md][spec]：功能规格、边界条件与验收记录。
+- [docs/specs/opencode-wsl-vscode-sidebar.md][spec]：功能规格、边界条件与验收记录。
 
 ## 许可证
 
@@ -85,5 +85,5 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 
 [en]: README.en.md
 [plan]: PLAN.md
-[spec]: docs/specs/opencode-vscode.md
+[spec]: docs/specs/opencode-wsl-vscode-sidebar.md
 [license]: LICENSE

@@ -1,6 +1,6 @@
 [简体中文](README.md) | English
 
-# OpenCode Projects
+# OpenCode WSL Sidebar
 
 A native VS Code sidebar that lists the projects and sessions of an OpenCode 2.x service running in WSL; clicking a session opens only a new integrated terminal attached to that session, with no chat transcript and no session modification.
 
@@ -29,12 +29,12 @@ A native VS Code sidebar that lists the projects and sessions of an OpenCode 2.x
    npm run package
    ```
 
-   The artifact is `release/opencode-projects.vsix`.
+   The artifact is `release/opencode-wsl-vscode-sidebar.vsix`.
 
 2. Copy the VSIX to a path accessible from Windows and install it with **Windows** `code.cmd` (do not use the `code` wrapper inside WSL, which points to Remote-WSL / VS Code Server):
 
    ```powershell
-   code.cmd --install-extension C:\path\to\opencode-projects.vsix --force
+   code.cmd --install-extension C:\path\to\opencode-wsl-vscode-sidebar.vsix --force
    ```
 
 3. In VS Code, run **Developer: Reload Window**, then click the OpenCode icon in the Activity Bar to open the `Projects` view.
@@ -62,7 +62,7 @@ Source is split into `src/core/*` (pure logic and Node capabilities, must not im
 ## Documentation
 
 - [PLAN.md](PLAN.md): design decisions, implementation plan, and acceptance criteria.
-- [docs/specs/opencode-vscode.md](docs/specs/opencode-vscode.md): feature spec, edge cases, and verification record.
+- [docs/specs/opencode-wsl-vscode-sidebar.md](docs/specs/opencode-wsl-vscode-sidebar.md): feature spec, edge cases, and verification record.
 
 ## License
 

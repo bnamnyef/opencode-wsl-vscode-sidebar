@@ -1,8 +1,8 @@
-# opencode-vscode 实施计划
+# opencode-wsl-vscode-sidebar 实施计划
 
 - 状态：待实施（已经过 11 份独立方案 + 5 份交叉审阅收敛）
 - 日期：2026-12-25
-- 项目目录：`/home/lobmag/projects/opencode-vscode`
+- 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：`/home/lobmag/projects/opencode-projects-sidebar`（OpenCode TUI 插件）
 - 目标环境：Windows 侧 VS Code（本地 UI 扩展宿主）+ WSL 内的 OpenCode 2.6.7
 
@@ -139,7 +139,7 @@ Windows VS Code 侧栏
 
 ### 5.1 扩展形态
 
-- 暂定标识：publisher `lobmag`，extension name `opencode-projects`，显示名 “OpenCode Projects”。
+- 暂定标识：publisher `lobmag`，extension name `opencode-wsl-vscode-sidebar`，显示名 “OpenCode WSL Sidebar”。
 - `extensionKind: ["ui"]`：必须在 Windows 本地扩展宿主运行，即使当前窗口是 Remote-WSL 也优先本地执行。
 - `main: "./dist/extension.js"`；`engines.vscode: "^1.100.0"`（以本机 VS Code 1.143 为准，`@types/vscode` 与 `engines` 对齐）。
 - 视图容器放 Activity Bar，视图类型为 `tree`，视图名 `Projects`；通过 `onView:opencodeProjects.projects` 激活，不打开侧栏就不调用 `wsl.exe`。
@@ -298,7 +298,7 @@ terminal.show();
 经 3 个子代理独立提案 + 交叉讨论后收敛为以下结构。
 
 ```text
-opencode-vscode/
+opencode-wsl-vscode-sidebar/
 ├── package.json             扩展清单、命令、视图、设置、scripts
 ├── tsconfig.json
 ├── esbuild.mjs              单文件扩展打包脚本
@@ -473,8 +473,8 @@ opencode-vscode/
 
 - 代码结构按第 6 节落地：`src/core/*` 9 个模块、`src/vscode/*` 5 个模块、`test/core/*` 9 个测试文件与 `test/architecture.test.ts`。
 - 核心层、运行层分别做了两份独立实现 + 第三评审 + 两份主写互审 + 合并；适配层由 C、A 各写一份，B 对比评审，C 主写合并、A 复核。
-- 验证：`npm test` 164/164 通过；`npm run typecheck` 通过；`npm run bundle` 生成 `dist/extension.js`；`npm run package` 生成 `release/opencode-projects.vsix`（35,505 字节，7 个文件，无 `src/`、`test/`、`docs/`、`ref/`、`variants/`、`PLAN.md`、sourcemap 或 `node_modules/`）。
-- VSIX 已安装到 Windows VS Code：`lobmag.opencode-projects@0.1.0`（`code.cmd --install-extension ... --force` 成功）。
+- 验证：`npm test` 164/164 通过；`npm run typecheck` 通过；`npm run bundle` 生成 `dist/extension.js`；`npm run package` 生成 `release/opencode-wsl-vscode-sidebar.vsix`（7 个文件，无 `src/`、`test/`、`docs/`、`ref/`、`variants/`、`PLAN.md`、sourcemap 或 `node_modules/`）。
+- 更名前 VSIX 已安装到 Windows VS Code：`lobmag.opencode-projects@0.1.0`（`code.cmd --install-extension ... --force` 成功）。
 - S1 通过：同一测试会话两个 TUI 客户端同时接入，分别发送提示后两边内容一致、无重复或新会话；关闭一个后另一个仍可用，服务 PID 不变；测试会话已删除。因此采用“每次点击新开终端”。
 - S2 部分完成：PowerShell 经 `C:\Windows\System32\wsl.exe --cd /tmp/opencode --exec /home/lobmag/.local/bin/opencode --version` 返回 `opencode v2.6.7`；`GET /api/session/<不存在 ID>` 返回 404。真实 VS Code 窗口里的重载、树显示、点击会话开终端、自动展开、运行状态刷新与 Remote-WSL 本地终端仍需手工验收。
 - 参考审阅（`ref/` 10 个候选插件，3 个子代理各自全量审阅）采纳项：BiDi/不可见字符清洗、id/标题上限、离线不信 running、项目展开幂等、分页短页/空页终止与 cursor-only 续页、`service.json` 与 `/api/info` 的版本/pid 校验、`discover(true)` 取代旧 in-flight、SSE 以 `server.connected` 确认订阅、预检 offline 触发重新发现、`opencode` 可执行性验证、受信任工作区检查、dispose 清空凭据、补 `LICENSE`、`.vscodeignore` 排除 `ref/**` 与 `variants/**`。

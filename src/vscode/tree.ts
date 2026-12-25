@@ -1,5 +1,5 @@
 /**
- * Native TreeView controller for the OpenCode Projects sidebar.
+ * Native TreeView controller for the OpenCode WSL Sidebar.
  *
  * Rendering is pure via core/presenter.buildTreeView; this module only maps
  * row descriptors to VS Code objects, owns stable node identity, persists
