@@ -6,6 +6,14 @@
   "publisher": "lobmag",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bnamnyef/opencode-wsl-vscode-sidebar.git"
+  },
+  "bugs": {
+    "url": "https://github.com/bnamnyef/opencode-wsl-vscode-sidebar/issues"
+  },
+  "homepage": "https://github.com/bnamnyef/opencode-wsl-vscode-sidebar#readme",
   "engines": {
     "vscode": "^1.100.0"
   },
@@ -123,7 +131,7 @@
     "test": "node --test \"test/core/*.test.ts\" \"test/architecture.test.ts\"",
     "check": "npm run typecheck && npm test",
     "bundle": "node esbuild.mjs",
-    "package": "npm run check && npm run bundle && node -e \"require('node:fs').mkdirSync('release',{recursive:true})\" && vsce package --no-dependencies --allow-missing-repository -o release/opencode-wsl-vscode-sidebar.vsix"
+    "package": "npm run check && npm run bundle && node -e \"require('node:fs').mkdirSync('release',{recursive:true})\" && vsce package --no-dependencies -o release/opencode-wsl-vscode-sidebar.vsix"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

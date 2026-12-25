@@ -19,17 +19,11 @@
 - WSL 内已安装 OpenCode 2.x 并运行后台服务（`~/.local/state/opencode/service.json` 提供地址与密码）。
 - 可通过 `wsl.exe` 读取服务信息并从 Windows 访问其回环地址（如 `networkingMode=mirrored`）。
 - 当前窗口必须是 VS Code **受信任工作区**（扩展不支持不受信任或虚拟工作区）。
-- 本扩展只产出私有 VSIX，不发布到 Marketplace。
+- 本扩展仅通过 VSIX 分发，不发布到 Marketplace。
 
 ## 快速开始
 
-1. 在项目根目录构建并打包：
-
-   ```bash
-   npm run package
-   ```
-
-   产物为 `release/opencode-wsl-vscode-sidebar.vsix`。
+1. 从 [Releases](https://github.com/bnamnyef/opencode-wsl-vscode-sidebar/releases) 下载 `opencode-wsl-vscode-sidebar.vsix`。也可以从源码构建：在项目根目录执行 `npm run package`，产物为 `release/opencode-wsl-vscode-sidebar.vsix`。
 
 2. 将 VSIX 放到 Windows 可访问的路径，使用 **Windows 的** `code.cmd` 安装（不要使用 WSL 里的 `code` 包装器，它会指向 Remote-WSL / VS Code Server）：
 
@@ -62,7 +56,6 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 ## 文档
 
 - [PLAN.md][plan]：设计决策、实施计划与验收标准。
-- [docs/specs/opencode-wsl-vscode-sidebar.md][spec]：功能规格、边界条件与验收记录。
 
 ## 许可证
 
@@ -85,5 +78,4 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 
 [en]: README.en.md
 [plan]: PLAN.md
-[spec]: docs/specs/opencode-wsl-vscode-sidebar.md
 [license]: LICENSE

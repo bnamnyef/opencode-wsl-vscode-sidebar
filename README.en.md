@@ -19,17 +19,11 @@ A native VS Code sidebar that lists the projects and sessions of an OpenCode 2.x
 - OpenCode 2.x installed in WSL with its background service running (`~/.local/state/opencode/service.json` provides the URL and password).
 - Service details can be read through `wsl.exe`, and the Windows side can reach the service's loopback address (for example `networkingMode=mirrored`).
 - The window must be a **trusted workspace** (untrusted and virtual workspaces are not supported).
-- This extension produces a private VSIX only and is not published to the Marketplace.
+- This extension is distributed only as a VSIX and is not published to the Marketplace.
 
 ## Quick Start
 
-1. Build and package from the project root:
-
-   ```bash
-   npm run package
-   ```
-
-   The artifact is `release/opencode-wsl-vscode-sidebar.vsix`.
+1. Download `opencode-wsl-vscode-sidebar.vsix` from [Releases](https://github.com/bnamnyef/opencode-wsl-vscode-sidebar/releases). Alternatively, build from source with `npm run package` in the project root; the artifact is `release/opencode-wsl-vscode-sidebar.vsix`.
 
 2. Copy the VSIX to a path accessible from Windows and install it with **Windows** `code.cmd` (do not use the `code` wrapper inside WSL, which points to Remote-WSL / VS Code Server):
 
@@ -62,7 +56,6 @@ Source is split into `src/core/*` (pure logic and Node capabilities, must not im
 ## Documentation
 
 - [PLAN.md](PLAN.md): design decisions, implementation plan, and acceptance criteria.
-- [docs/specs/opencode-wsl-vscode-sidebar.md](docs/specs/opencode-wsl-vscode-sidebar.md): feature spec, edge cases, and verification record.
 
 ## License
 
