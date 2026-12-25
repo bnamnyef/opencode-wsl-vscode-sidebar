@@ -1,0 +1,81 @@
+/**
+ * Thin QuickPick adapters over presenter QuickPick rows. These functions only
+ * return a typed selection; launching stays in commands.ts.
+ */
+import * as vscode from "vscode"
+import type { Snapshot } from "../core/contract.ts"
+import {
+  buildGlobalPickerRows,
+  buildProjectPickerRows,
+  type QuickPickIconKind,
+  type QuickPickRow,
+} from "../core/presenter.ts"
+
+export type SessionQuickPickItem = vscode.QuickPickItem & {
+  row: QuickPickRow
+}
+
+export type PickerSelection =
+  | { kind: "selected"; row: QuickPickRow }
+  | { kind: "cancelled" }
+  | { kind: "unavailable" }
+
+function quickPickIcon(kind: QuickPickIconKind): vscode.ThemeIcon {
+  if (kind === "sessionRunning") {
+    return new vscode.ThemeIcon("circle-filled", new vscode.ThemeColor("charts.green"))
+  }
+  return new vscode.ThemeIcon(
+    "circle-outline",
+    new vscode.ThemeColor("descriptionForeground"),
+  )
+}
+
+export function toQuickPickItems(rows: readonly QuickPickRow[]): SessionQuickPickItem[] {
+  return rows.map((row) => ({
+    label: row.label,
+    description: row.description,
+    detail: row.detail,
+    iconPath: quickPickIcon(row.icon),
+    tooltip: row.tooltip,
+    row,
+  }))
+}
+
+async function showPicker(
+  rows: readonly QuickPickRow[],
+  placeHolder: string,
+): Promise<PickerSelection> {
+  if (rows.length === 0) return { kind: "unavailable" }
+  const picked = await vscode.window.showQuickPick(toQuickPickItems(rows), {
+    placeHolder,
+    matchOnDescription: true,
+    matchOnDetail: true,
+  })
+  if (!picked) return { kind: "cancelled" }
+  return { kind: "selected", row: picked.row }
+}
+
+/** Show the global session QuickPick; returns the selection only. */
+export async function pickGlobalSession(
+  snapshot: Snapshot | undefined,
+  now: number,
+): Promise<PickerSelection> {
+  if (!snapshot) return { kind: "unavailable" }
+  const rows = buildGlobalPickerRows({ snapshot, now })
+  return showPicker(rows, "Select an OpenCode session")
+}
+
+/** Show the QuickPick for every session in one canonical project; returns the selection only. */
+export async function pickProjectSession(
+  snapshot: Snapshot | undefined,
+  projectKey: string,
+  now: number,
+): Promise<PickerSelection> {
+  if (!snapshot) return { kind: "unavailable" }
+  const rows = buildProjectPickerRows({ snapshot, projectKey, now })
+  const projectName = rows[0]?.projectName
+  const placeHolder = projectName
+    ? `Select a session in ${projectName}`
+    : "Select a session in this project"
+  return showPicker(rows, placeHolder)
+}
