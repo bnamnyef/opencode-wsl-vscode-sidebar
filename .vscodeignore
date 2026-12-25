@@ -7,6 +7,7 @@ test/**
 docs/**
 ref/**
 variants/**
+_history/**
 scripts/**
 node_modules/**
 **/*.map
