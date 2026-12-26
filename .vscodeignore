@@ -6,10 +6,9 @@
 src/**
 test/**
 docs/**
-ref/**
-variants/**
+_ref/**
+.swarm/**
 _history/**
-scripts/**
 node_modules/**
 **/*.map
 **/*.ts
@@ -18,3 +17,4 @@ esbuild.mjs
 PLAN.md
 release/**
 *.vsix
+QUESTIONS.md
