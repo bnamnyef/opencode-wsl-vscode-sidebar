@@ -208,6 +208,22 @@ export function classifyTargetPath(raw: unknown): TargetPath {
   return { kind: "invalid", reason: "relative" }
 }
 
+/**
+ * Map a path classified as Windows (native drive path or `/mnt/<letter>`)
+ * to the default WSL automount path (`/mnt/<lowercase drive>/<rest>`).
+ * Returns undefined for non-Windows or invalid paths.
+ */
+export function windowsPathToWslPath(windowsPath: unknown): string | undefined {
+  const classified = classifyTargetPath(windowsPath)
+  if (classified.kind !== "windows") return undefined
+  const match = /^([A-Za-z]):\\(.*)$/.exec(classified.path)
+  if (!match) return undefined
+  const drive = match[1].toLowerCase()
+  const rest = match[2]
+  if (rest.length === 0) return `/mnt/${drive}`
+  return `/mnt/${drive}/${rest.replace(/\\/g, "/")}`
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }

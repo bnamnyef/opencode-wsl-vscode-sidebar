@@ -1,6 +1,7 @@
 // @spec:target-path-actions @ac:AC-33 @ac:AC-34
 // @spec:opencode-wsl-vscode-sidebar @ac:AC-11
 // @spec:v021-localization @ac:AC-56
+// @spec:v023-new-window-terminal @ac:AC-60
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
@@ -13,6 +14,7 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   displayName: string
   description: string
   l10n?: string
+  activationEvents: string[]
   extensionKind: string[]
   capabilities: {
     untrustedWorkspaces?: { supported?: boolean }
@@ -62,10 +64,17 @@ function listSourceFiles(dir: string): string[] {
   return result.sort()
 }
 
-test("manifest version is 0.2.2 in package.json and package-lock.json", () => {
-  assert.equal(pkg.version, "0.2.2")
-  assert.equal(lock.version, "0.2.2")
-  assert.equal(lock.packages?.[""]?.version, "0.2.2")
+test("manifest version is 0.2.3 in package.json and package-lock.json", () => {
+  assert.equal(pkg.version, "0.2.3")
+  assert.equal(lock.version, "0.2.3")
+  assert.equal(lock.packages?.[""]?.version, "0.2.3")
+})
+
+test("manifest activation events keep the view activation and add onStartupFinished for v0.2.3", () => {
+  assert.ok(Array.isArray(pkg.activationEvents))
+  assert.equal(pkg.activationEvents.includes("onView:opencodeProjects.projects"), true)
+  assert.equal(pkg.activationEvents.includes("onStartupFinished"), true)
+  assert.equal(pkg.activationEvents.length, 2)
 })
 
 test("manifest keeps view, old commands, settings, capabilities, and adds exactly the two open target commands", () => {
@@ -295,4 +304,54 @@ test("all source files use argument arrays and never build shell commands", () =
     assert.equal(/child_process["']\s*\)\s*\.\s*exec\b/.test(source), false, file)
   }
   assert.equal(readSource("src/core/paths.ts").includes("child_process"), false)
+})
+
+
+test("v0.2.3 adapter and extension wire pending terminal consumption and localize all new warnings", () => {
+  const adapterSource = readSource("src/vscode/directory-targets.ts")
+  for (const expected of [
+    "PENDING_TERMINAL_OPEN_KEY",
+    "readTerminalPending",
+    "writeTerminalPending",
+    "clearTerminalPending",
+    "currentLocalFolders",
+    "resolveDistroForTerminal",
+    "resolveOpencodeForTerminal",
+    "createWslOpenCodeTerminal",
+    "resolveOpencodePath",
+    "resolveTargetDistro",
+    "shellPath",
+    "shellArgs",
+    "os.homedir()",
+    ".show()",
+  ]) {
+    assert.equal(adapterSource.includes(expected), true, `adapter missing ${expected}`)
+  }
+  assert.equal(adapterSource.includes("sendText"), false, "adapter must not use sendText")
+  assert.equal(/shell\s*:\s*true/.test(adapterSource), false)
+
+  const extensionSource = readSource("src/vscode/extension.ts")
+  assert.match(extensionSource, /consumePendingDirectoryOpen/)
+  assert.match(extensionSource, /consumePendingTerminalOpen/)
+  assert.match(extensionSource, /readTerminalPending/)
+  assert.match(extensionSource, /clearTerminalPending/)
+  assert.match(extensionSource, /createWslOpenCodeTerminal/)
+
+  const l10nEn = JSON.parse(readFileSync(join(root, "l10n/bundle.l10n.json"), "utf8")) as Record<string, unknown>
+  const l10nZh = JSON.parse(readFileSync(join(root, "l10n/bundle.l10n.zh-cn.json"), "utf8")) as Record<string, unknown>
+  const warningKeys = [
+    "OpenCode: pending OpenCode terminal blocked ({0}).",
+    "OpenCode: could not resolve WSL distribution for pending OpenCode terminal (distro-unavailable).",
+    "OpenCode: could not convert target path for pending OpenCode terminal (failed:pending).",
+    "OpenCode: could not resolve opencode executable for pending terminal (opencode-missing).",
+    "OpenCode: could not build pending OpenCode terminal command (failed:pending).",
+    "OpenCode: could not open pending OpenCode terminal (failed:terminal).",
+  ]
+  for (const key of warningKeys) {
+    assert.equal(typeof l10nEn[key], "string", key)
+    assert.equal(typeof l10nZh[key], "string", key)
+  }
+  const l10nSource = readSource("src/vscode/l10n.ts")
+  assert.match(l10nSource, /pending OpenCode terminal blocked/)
+  assert.match(l10nSource, /l10n\.t\(message/)
 })

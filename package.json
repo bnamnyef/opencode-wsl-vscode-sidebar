@@ -2,7 +2,7 @@
   "name": "opencode-wsl-vscode-sidebar",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "lobmag",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
@@ -32,7 +32,8 @@
   "main": "./dist/extension.js",
   "l10n": "./l10n",
   "activationEvents": [
-    "onView:opencodeProjects.projects"
+    "onView:opencodeProjects.projects",
+    "onStartupFinished"
   ],
   "contributes": {
     "viewsContainers": {

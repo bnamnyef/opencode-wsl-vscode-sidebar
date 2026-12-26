@@ -56,6 +56,11 @@ const MESSAGE_RULES: MessageRule[] = [
     render: (match) => t("OpenCode: pending directory open blocked ({0}).", match[1]),
   },
   {
+    pattern: /^OpenCode: pending OpenCode terminal blocked \((untrusted|virtual-workspace)\)\.$/,
+    render: (match) =>
+      t("OpenCode: pending OpenCode terminal blocked ({0}).", match[1]),
+  },
+  {
     pattern: /^OpenCode: invalid launch configuration \((.+)\)\.$/,
     render: (match) => t("OpenCode: invalid launch configuration ({0}).", match[1]),
   },

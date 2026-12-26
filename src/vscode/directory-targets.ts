@@ -9,15 +9,19 @@
  * safe warning messages. No shell command strings are built here.
  */
 import { execFile } from "node:child_process"
+import * as os from "node:os"
 import * as vscode from "vscode"
 import {
   PENDING_DIRECTORY_OPEN_KEY,
+  PENDING_TERMINAL_OPEN_KEY,
   parseWslDistroList,
+  resolveTargetDistro,
   type CurrentRemoteFolder,
   type DirectoryActionPorts,
   type DirectoryUri,
   type OpenFolderOptions,
   type PendingDirectoryOpen,
+  type PendingTerminalOpen,
   type WslDistroEntry,
 } from "../core/directory-actions.ts"
 import {
@@ -25,7 +29,10 @@ import {
   isVirtualWorkspace,
   parseTildeExpandOutput,
 } from "../core/paths.ts"
-import { resolveWslExecutable } from "../core/wsl.ts"
+import {
+  resolveOpencodePath as resolveWslOpencodePath,
+  resolveWslExecutable,
+} from "../core/wsl.ts"
 import { localizeMessage } from "./l10n.ts"
 
 const REMOTE_WSL_EXTENSION_ID = "ms-vscode-remote.remote-wsl"
@@ -39,7 +46,15 @@ export type DirectoryTargetPortOptions = {
   globalState: Pick<vscode.Memento, "get" | "update">
   wslExe?: () => string
   getConfiguredDistro?: () => string | undefined
+  getConfiguredOpencodePath?: () => string | undefined
   now?: () => number
+}
+
+export type DirectoryTargetPorts = DirectoryActionPorts & {
+  currentLocalFolders(): string[]
+  resolveDistroForTerminal(): Promise<string | undefined>
+  resolveOpencodeForTerminal(distro: string): Promise<string | undefined>
+  createWslOpenCodeTerminal(options: { name: string; args: string[] }): void
 }
 
 function showWarningSafe(message: string): void {
@@ -114,6 +129,27 @@ function readConfiguredDistro(): string | undefined {
     .getConfiguration(CONFIG_SECTION)
     .get<unknown>("distro")
   return typeof value === "string" ? value : undefined
+}
+
+function readConfiguredOpencodePath(): string | undefined {
+  const value: unknown = vscode.workspace
+    .getConfiguration(CONFIG_SECTION)
+    .get<unknown>("opencodePath")
+  return typeof value === "string" ? value : undefined
+}
+
+function currentLocalFolders(): string[] {
+  const paths: string[] = []
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    if (folder.uri.scheme === "file" && typeof folder.uri.fsPath === "string") {
+      paths.push(folder.uri.fsPath)
+    }
+  }
+  const file = vscode.workspace.workspaceFile
+  if (file && file.scheme === "file" && typeof file.fsPath === "string") {
+    paths.push(file.fsPath)
+  }
+  return paths
 }
 
 function runExecFileBuffer(
@@ -192,10 +228,12 @@ function runExecFileText(
  */
 export function createDirectoryTargetPorts(
   options: DirectoryTargetPortOptions,
-): DirectoryActionPorts {
+): DirectoryTargetPorts {
   const globalState = options.globalState
   const resolveWslExe = options.wslExe ?? (() => resolveWslExecutable())
   const getConfiguredDistro = options.getConfiguredDistro ?? readConfiguredDistro
+  const getConfiguredOpencodePath =
+    options.getConfiguredOpencodePath ?? readConfiguredOpencodePath
   const now = options.now ?? (() => Date.now())
 
   const listDistros = async (): Promise<WslDistroEntry[]> => {
@@ -265,8 +303,52 @@ export function createDirectoryTargetPorts(
     clearPending: async () => {
       await globalState.update(PENDING_DIRECTORY_OPEN_KEY, undefined)
     },
+    readTerminalPending: () => globalState.get(PENDING_TERMINAL_OPEN_KEY),
+    writeTerminalPending: async (record: PendingTerminalOpen) => {
+      await globalState.update(PENDING_TERMINAL_OPEN_KEY, record)
+    },
+    clearTerminalPending: async () => {
+      await globalState.update(PENDING_TERMINAL_OPEN_KEY, undefined)
+    },
     currentRemoteFolders,
     now,
     warn: (message) => showWarningSafe(message),
+    currentLocalFolders,
+    resolveDistroForTerminal: async () => {
+      try {
+        const distros = await listDistros()
+        const resolved = resolveTargetDistro(getConfiguredDistro(), distros)
+        return resolved.kind === "resolved" ? resolved.distro : undefined
+      } catch {
+        return undefined
+      }
+    },
+    resolveOpencodeForTerminal: async (distro: string) => {
+      try {
+        return await resolveWslOpencodePath({
+          distro,
+          configuredPath: getConfiguredOpencodePath(),
+        })
+      } catch {
+        return undefined
+      }
+    },
+    createWslOpenCodeTerminal: ({ name, args }) => {
+      let wslExe: string
+      try {
+        wslExe = resolveWslExe()
+      } catch {
+        throw new Error("Could not resolve wsl.exe")
+      }
+      const terminal = vscode.window.createTerminal({
+        name,
+        shellPath: wslExe,
+        shellArgs: [...args],
+        cwd: vscode.Uri.file(os.homedir()),
+        isTransient: true,
+        iconPath: new vscode.ThemeIcon("terminal"),
+      })
+      terminal.show()
+    },
   }
 }

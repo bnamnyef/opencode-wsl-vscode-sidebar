@@ -8,6 +8,7 @@ import { createCoordinator } from "../core/coordinator.ts"
 import { createDiscovery } from "../core/wsl.ts"
 import {
   consumePendingDirectoryOpen,
+  consumePendingTerminalOpen,
   DIRECTORY_TERMINAL_NAME,
 } from "../core/directory-actions.ts"
 import { registerCommands } from "./commands.ts"
@@ -50,6 +51,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const directoryTargets = createDirectoryTargetPorts({
     globalState: context.globalState,
     getConfiguredDistro: () => readStringSetting("distro"),
+    getConfiguredOpencodePath: () => readStringSetting("opencodePath"),
   })
   const tree = new ProjectsTreeController({
     coordinator,
@@ -143,6 +145,35 @@ export function activate(context: vscode.ExtensionContext): void {
     )
   }
   consumePendingOnActivation()
+
+  const consumePendingTerminalOnActivation = (): void => {
+    let raw: unknown
+    try {
+      raw = directoryTargets.readTerminalPending()
+    } catch {
+      return
+    }
+    if (raw === undefined || raw === null) return
+    const pendingPorts = {
+      currentLocalFolders: () => directoryTargets.currentLocalFolders(),
+      currentRemoteFolders: () => directoryTargets.currentRemoteFolders(),
+      resolveDistro: () => directoryTargets.resolveDistroForTerminal(),
+      resolveOpencodePath: (distro: string) =>
+        directoryTargets.resolveOpencodeForTerminal(distro),
+      createTerminal: (options: { name: string; args: string[] }) => {
+        directoryTargets.createWslOpenCodeTerminal(options)
+      },
+      clearPending: () => directoryTargets.clearTerminalPending(),
+      now: () => directoryTargets.now(),
+      isTrusted: () => directoryTargets.isTrusted(),
+      isVirtualWorkspace: () => directoryTargets.isVirtualWorkspace(),
+      warn: (message: string) => directoryTargets.warn(message),
+    }
+    fireAndForget(
+      consumePendingTerminalOpen(raw, pendingPorts).then(() => undefined),
+    )
+  }
+  consumePendingTerminalOnActivation()
 
   fireAndForget(coordinator.start())
 }

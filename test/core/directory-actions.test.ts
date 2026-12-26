@@ -5,6 +5,9 @@ import {
   PENDING_DIRECTORY_OPEN_KEY,
   PENDING_DIRECTORY_OPEN_TTL_MS,
   PENDING_DIRECTORY_OPEN_VERSION,
+  PENDING_TERMINAL_OPEN_KEY,
+  PENDING_TERMINAL_OPEN_TTL_MS,
+  PENDING_TERMINAL_OPEN_VERSION,
   consumePendingDirectoryOpen,
   decodeWslListOutput,
   directoryTargetWarning,
@@ -21,6 +24,7 @@ import {
   type DirectoryUri,
   type OpenFolderOptions,
   type PendingDirectoryOpen,
+  type PendingTerminalOpen,
   type WslDistroEntry,
 } from "../../src/core/directory-actions.ts"
 
@@ -33,6 +37,9 @@ type Calls = {
   openFolder: Array<{ uri: DirectoryUri; options: OpenFolderOptions }>
   writePending: PendingDirectoryOpen[]
   clearPending: number
+  writeTerminalPending: PendingTerminalOpen[]
+  clearTerminalPending: number
+  events: string[]
   warn: string[]
   hasRemoteWsl: number
   currentWslAuthority: number
@@ -42,6 +49,7 @@ type Calls = {
 
 function makePorts(overrides: Partial<DirectoryActionPorts> = {}) {
   let stored: unknown = undefined
+  let storedTerminal: unknown = undefined
   const extra = { sessionExists: 0, openSession: 0, recordOpened: 0, launchSession: 0 }
   const calls: Calls = {
     listDistros: 0,
@@ -50,6 +58,9 @@ function makePorts(overrides: Partial<DirectoryActionPorts> = {}) {
     openFolder: [],
     writePending: [],
     clearPending: 0,
+    writeTerminalPending: [],
+    clearTerminalPending: 0,
+    events: [],
     warn: [],
     hasRemoteWsl: 0,
     currentWslAuthority: 0,
@@ -80,6 +91,7 @@ function makePorts(overrides: Partial<DirectoryActionPorts> = {}) {
       calls.createTerminal.push({ cwd: options.cwd, name: options.name })
     },
     openFolder: async (uri, options) => {
+      calls.events.push("openFolder")
       calls.openFolder.push({ uri, options })
       return true
     },
@@ -88,12 +100,23 @@ function makePorts(overrides: Partial<DirectoryActionPorts> = {}) {
       return stored
     },
     writePending: async (record) => {
+      calls.events.push("writePending")
       calls.writePending.push(record)
       stored = record
     },
     clearPending: async () => {
       calls.clearPending += 1
       stored = undefined
+    },
+    readTerminalPending: () => storedTerminal,
+    writeTerminalPending: async (record) => {
+      calls.events.push("writeTerminalPending")
+      calls.writeTerminalPending.push(record)
+      storedTerminal = record
+    },
+    clearTerminalPending: async () => {
+      calls.clearTerminalPending += 1
+      storedTerminal = undefined
     },
     currentRemoteFolders: async () => {
       calls.currentRemoteFolders += 1
@@ -127,6 +150,10 @@ function makePorts(overrides: Partial<DirectoryActionPorts> = {}) {
     setStored: (value: unknown) => {
       stored = value
     },
+    getTerminalStored: () => storedTerminal,
+    setTerminalStored: (value: unknown) => {
+      storedTerminal = value
+    },
   }
 }
 
@@ -135,6 +162,8 @@ function assertNoOpenSideEffects(calls: Calls) {
   assert.equal(calls.openFolder.length, 0)
   assert.equal(calls.writePending.length, 0)
   assert.equal(calls.clearPending, 0)
+  assert.equal(calls.writeTerminalPending.length, 0)
+  assert.equal(calls.clearTerminalPending, 0)
 }
 
 test("resolveDirectoryTarget uses project canonical P and session directory D with fallback", () => {
@@ -298,6 +327,15 @@ test("Windows targets open a local terminal or local folder without Remote-WSL o
     assert.equal(fresh.calls.listDistros, 0)
     assert.equal(fresh.calls.hasRemoteWsl, 0)
     assert.equal(fresh.calls.writePending.length, 0)
+    assert.deepEqual(fresh.calls.writeTerminalPending, [
+      {
+        version: 1,
+        target: { scheme: "file", path: expectedPath },
+        createdAt: NOW,
+      },
+    ])
+    assert.equal(fresh.calls.clearTerminalPending, 0)
+    assert.deepEqual(fresh.calls.events, ["writeTerminalPending", "openFolder"])
     assert.equal(fresh.calls.warn.length, 0)
   }
 })
@@ -336,6 +374,8 @@ test("Windows terminal and openFolder failures return typed failed results with 
     assert.match(folder.calls.warn[0], /open-folder/)
     assert.equal(folder.calls.createTerminal.length, 0)
     assert.equal(folder.calls.clearPending, 0)
+    assert.equal(folder.calls.writeTerminalPending.length, 1)
+    assert.equal(folder.calls.clearTerminalPending, 1)
   }
 })
 
@@ -497,6 +537,19 @@ test("WSL new-window action opens a new window folder without writing pending", 
   assert.equal(calls.writePending.length, 0)
   assert.equal(calls.clearPending, 0)
   assert.equal(getStored(), undefined)
+  assert.deepEqual(calls.writeTerminalPending, [
+    {
+      version: 1,
+      target: {
+        scheme: "vscode-remote",
+        authority: "wsl+Ubuntu",
+        path: "/home/lobmag/work",
+      },
+      createdAt: NOW,
+    },
+  ])
+  assert.equal(calls.clearTerminalPending, 0)
+  assert.deepEqual(calls.events, ["writeTerminalPending", "openFolder"])
   assert.equal(calls.warn.length, 0)
 })
 
@@ -674,7 +727,15 @@ test("WSL openFolder rejection or false clears pending and returns failed with c
       assert.match(calls.warn[0], /failed/)
       assert.match(calls.warn[0], /open-folder/)
       assert.equal(calls.writePending.length, 0)
-      assert.equal(calls.clearPending, 1)
+      if (mode === "current-window") {
+        assert.equal(calls.clearPending, 1)
+        assert.equal(calls.writeTerminalPending.length, 0)
+        assert.equal(calls.clearTerminalPending, 0)
+      } else {
+        assert.equal(calls.clearPending, 0)
+        assert.equal(calls.writeTerminalPending.length, 1)
+        assert.equal(calls.clearTerminalPending, 1)
+      }
       assert.equal(calls.createTerminal.length, 0)
     }
   }
@@ -1184,4 +1245,85 @@ test("directoryTargetWarning maps every non-opened result to a safe category mes
     }),
     undefined,
   )
+})
+
+
+test("new-window pending terminal records are one-shot, single-key, and clear on failures", async () => {
+  assert.equal(PENDING_TERMINAL_OPEN_KEY, "opencodeProjects.pendingTerminalOpen")
+  assert.equal(PENDING_TERMINAL_OPEN_TTL_MS, 30_000)
+  assert.equal(PENDING_TERMINAL_OPEN_VERSION, 1)
+
+  let now = NOW
+  const { ports, calls, getTerminalStored, getStored } = makePorts({ now: () => now })
+  const first = await openDirectoryTarget({ target: "/mnt/c/first", mode: "new-window" }, ports)
+  assert.equal(first.kind, "opened")
+  now = NOW + 5_000
+  const second = await openDirectoryTarget({ target: "/home/second", mode: "new-window" }, ports)
+  assert.equal(second.kind, "opened")
+  assert.equal(calls.writeTerminalPending.length, 2)
+  assert.equal(calls.writePending.length, 0)
+  assert.equal(calls.clearPending, 0)
+  assert.equal(getStored(), undefined)
+  assert.deepEqual(getTerminalStored(), {
+    version: 1,
+    target: {
+      scheme: "vscode-remote",
+      authority: "wsl+Ubuntu",
+      path: "/home/second",
+    },
+    createdAt: NOW + 5_000,
+  })
+
+  const writeFail = makePorts({
+    writeTerminalPending: async () => {
+      throw new Error("storage failed")
+    },
+  })
+  const writeResult = await openDirectoryTarget(
+    { target: "/mnt/c/work", mode: "new-window" },
+    writeFail.ports,
+  )
+  assert.equal(writeResult.kind, "failed")
+  if (writeResult.kind === "failed") assert.equal(writeResult.category, "pending")
+  assert.equal(writeFail.calls.openFolder.length, 0)
+  assert.equal(writeFail.calls.clearTerminalPending, 1)
+  assert.equal(writeFail.calls.writePending.length, 0)
+  assert.equal(writeFail.calls.clearPending, 0)
+  assert.match(writeFail.calls.warn[0], /pending/)
+
+  for (const from of ["/mnt/c/work", "/home/work"]) {
+    for (const openFolder of [
+      async () => false,
+      async () => {
+        throw new Error("open refused")
+      },
+    ]) {
+      const folder = makePorts({ openFolder })
+      const result = await openDirectoryTarget({ target: from, mode: "new-window" }, folder.ports)
+      assert.equal(result.kind, "failed")
+      if (result.kind === "failed") assert.equal(result.category, "open-folder")
+      assert.equal(folder.calls.writeTerminalPending.length, 1)
+      assert.equal(folder.calls.clearTerminalPending, 1)
+      assert.equal(folder.calls.writePending.length, 0)
+      assert.equal(folder.calls.clearPending, 0)
+      assert.equal(folder.calls.createTerminal.length, 0)
+      assert.match(folder.calls.warn[0], /open-folder/)
+    }
+
+    const clock = makePorts({
+      now: () => {
+        throw new Error("clock failed")
+      },
+    })
+    const clockResult = await openDirectoryTarget(
+      { target: from, mode: "new-window" },
+      clock.ports,
+    )
+    assert.equal(clockResult.kind, "failed")
+    if (clockResult.kind === "failed") assert.equal(clockResult.category, "pending")
+    assert.equal(clock.calls.writeTerminalPending.length, 0)
+    assert.equal(clock.calls.openFolder.length, 0)
+    assert.equal(clock.calls.clearTerminalPending, 1)
+    assert.match(clock.calls.warn[0], /pending/)
+  }
 })

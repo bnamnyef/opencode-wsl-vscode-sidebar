@@ -14,12 +14,16 @@ import {
   normalizeDistroName,
   parseTildeExpandOutput,
   remoteAuthorityForDistro,
+  windowsPathToWslPath,
   type RemoteUriParts,
 } from "./paths.ts"
 
 export const PENDING_DIRECTORY_OPEN_KEY = "opencodeProjects.pendingDirectoryOpen"
 export const PENDING_DIRECTORY_OPEN_TTL_MS = 30_000
 export const PENDING_DIRECTORY_OPEN_VERSION = 1
+export const PENDING_TERMINAL_OPEN_KEY = "opencodeProjects.pendingTerminalOpen"
+export const PENDING_TERMINAL_OPEN_TTL_MS = 30_000
+export const PENDING_TERMINAL_OPEN_VERSION = 1
 export const DIRECTORY_TERMINAL_NAME = "OpenCode · Directory"
 
 export type DirectoryActionMode = "current-window" | "new-window"
@@ -50,6 +54,16 @@ export type PendingDirectoryOpen = {
   createdAt: number
 }
 
+export type PendingTerminalTarget =
+  | { scheme: "file"; path: string }
+  | { scheme: "vscode-remote"; authority: string; path: string }
+
+export type PendingTerminalOpen = {
+  version: 1
+  target: PendingTerminalTarget
+  createdAt: number
+}
+
 export type DirectoryActionPorts = {
   isTrusted(): boolean
   isVirtualWorkspace(): boolean
@@ -67,6 +81,9 @@ export type DirectoryActionPorts = {
   readPending(): unknown
   writePending(record: PendingDirectoryOpen): Promise<void> | void
   clearPending(): Promise<void> | void
+  readTerminalPending(): unknown
+  writeTerminalPending(record: PendingTerminalOpen): Promise<void> | void
+  clearTerminalPending(): Promise<void> | void
   currentRemoteFolders():
     | Promise<readonly CurrentRemoteFolder[]>
     | readonly CurrentRemoteFolder[]
@@ -324,6 +341,135 @@ async function safeClearPending(ports: DirectoryActionPorts): Promise<void> {
   }
 }
 
+async function safeClearTerminalPending(ports: DirectoryActionPorts): Promise<void> {
+  try {
+    await ports.clearTerminalPending()
+  } catch {
+    // Pending cleanup is best-effort; failures must not escape.
+  }
+}
+
+function safeNow(ports: DirectoryActionPorts): number | undefined {
+  try {
+    const now = ports.now()
+    return typeof now === "number" && Number.isFinite(now) && now >= 0 ? now : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function windowsPathKey(path: unknown): string | undefined {
+  if (typeof path !== "string") return undefined
+  const classified = classifyTargetPath(path)
+  if (classified.kind !== "windows") return undefined
+  const normalized =
+    classified.path.length > 3 ? classified.path.replace(/\\+$/, "") : classified.path
+  return normalized.toLowerCase()
+}
+
+function isCleanAbsolutePosix(value: unknown, allowRoot: boolean): value is string {
+  if (typeof value !== "string" || value.length === 0 || !value.startsWith("/")) return false
+  if (value.startsWith("//") || value.includes("//")) return false
+  if (hasUnsafeChars(value)) return false
+  if (value.split("/").some((segment) => segment === "..")) return false
+  if (!allowRoot && value === "/") return false
+  return true
+}
+
+/** Display name for the auto-opened OpenCode terminal in the target directory. */
+export function openCodeTerminalName(directory: unknown): string {
+  if (!isCleanAbsolutePosix(directory, true)) return "OpenCode"
+  const trimmed = directory.replace(/\/+$/, "")
+  const base = trimmed.length === 0 ? "/" : trimmed.slice(trimmed.lastIndexOf("/") + 1)
+  const chars = Array.from(base || "/")
+  const label = chars.length > 40 ? `${chars.slice(0, 39).join("")}…` : chars.join("")
+  return `OpenCode · ${label}`
+}
+
+export type BuildOpenCodeTerminalArgsInput = {
+  distro: unknown
+  directory: unknown
+  opencodePath: unknown
+}
+
+/**
+ * Build wsl.exe argv (without wsl.exe itself) to start the OpenCode TUI in a
+ * target directory without a session. Accepts only a validated distro, a clean
+ * absolute POSIX directory, and a clean absolute opencode executable path.
+ */
+export function buildOpenCodeTerminalArgs(input: BuildOpenCodeTerminalArgsInput): string[] {
+  const distro = normalizeDistroName(input?.distro)
+  if (distro === undefined) throw new Error("Invalid WSL distribution name")
+  if (!isCleanAbsolutePosix(input?.directory, true)) {
+    throw new Error("Invalid OpenCode terminal directory")
+  }
+  if (!isCleanAbsolutePosix(input?.opencodePath, false)) {
+    throw new Error("Invalid opencode executable path")
+  }
+  return ["-d", distro, "--cd", input.directory, "--exec", input.opencodePath]
+}
+
+/** Validate a stored pending-terminal record from globalState. */
+export function parsePendingTerminalOpen(raw: unknown): PendingTerminalOpen | undefined {
+  const record = asRecord(raw)
+  if (!record) return undefined
+  if (record.version !== PENDING_TERMINAL_OPEN_VERSION) return undefined
+  const targetRaw = asRecord(record.target)
+  if (!targetRaw) return undefined
+
+  let target: PendingTerminalTarget
+  if (targetRaw.scheme === "file") {
+    if (typeof targetRaw.path !== "string") return undefined
+    const classified = classifyTargetPath(targetRaw.path)
+    if (classified.kind !== "windows" || classified.path !== targetRaw.path) return undefined
+    target = { scheme: "file", path: targetRaw.path }
+  } else if (targetRaw.scheme === "vscode-remote") {
+    if (typeof targetRaw.authority !== "string" || typeof targetRaw.path !== "string") {
+      return undefined
+    }
+    if (!targetRaw.authority.startsWith("wsl+")) return undefined
+    if (remoteAuthorityForDistro(targetRaw.authority.slice(4)) !== targetRaw.authority) {
+      return undefined
+    }
+    if (parseTildeExpandOutput(targetRaw.path) !== targetRaw.path) return undefined
+    target = {
+      scheme: "vscode-remote",
+      authority: targetRaw.authority,
+      path: targetRaw.path,
+    }
+  } else {
+    return undefined
+  }
+
+  const createdAt = record.createdAt
+  if (typeof createdAt !== "number" || !Number.isFinite(createdAt) || createdAt < 0) {
+    return undefined
+  }
+  return {
+    version: PENDING_TERMINAL_OPEN_VERSION,
+    target,
+    createdAt,
+  }
+}
+
+/** Fresh when age is in [0, TTL); negative age and age >= TTL are expired. */
+export function isPendingTerminalOpenFresh(
+  record: PendingTerminalOpen,
+  now: number,
+  ttlMs: number = PENDING_TERMINAL_OPEN_TTL_MS,
+): boolean {
+  if (!record || typeof now !== "number" || !Number.isFinite(now)) return false
+  const age = now - record.createdAt
+  return (
+    Number.isFinite(age) &&
+    age >= 0 &&
+    typeof ttlMs === "number" &&
+    Number.isFinite(ttlMs) &&
+    ttlMs > 0 &&
+    age < ttlMs
+  )
+}
+
 function authorityKey(value: string | undefined): string | undefined {
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
@@ -389,15 +535,33 @@ export async function openDirectoryTarget(
         path: classified.path,
       }
     }
+    const createdAt = safeNow(ports)
+    if (createdAt === undefined) {
+      await safeClearTerminalPending(ports)
+      return finish({ kind: "failed", category: "pending" }, ports)
+    }
+    const terminalRecord: PendingTerminalOpen = {
+      version: PENDING_TERMINAL_OPEN_VERSION,
+      target: { scheme: "file", path: classified.path },
+      createdAt,
+    }
+    try {
+      await ports.writeTerminalPending(terminalRecord)
+    } catch {
+      await safeClearTerminalPending(ports)
+      return finish({ kind: "failed", category: "pending" }, ports)
+    }
     try {
       const opened = await ports.openFolder(
         { scheme: "file", path: classified.path },
         { forceNewWindow: true },
       )
       if (opened === false) {
+        await safeClearTerminalPending(ports)
         return finish({ kind: "failed", category: "open-folder" }, ports)
       }
     } catch {
+      await safeClearTerminalPending(ports)
       return finish({ kind: "failed", category: "open-folder" }, ports)
     }
     return {
@@ -457,14 +621,30 @@ export async function openDirectoryTarget(
   if (!uri) return finish({ kind: "invalid", reason: "invalid-remote-uri" }, ports)
 
   if (mode === "new-window") {
+    const createdAt = safeNow(ports)
+    if (createdAt === undefined) {
+      await safeClearTerminalPending(ports)
+      return finish({ kind: "failed", category: "pending" }, ports)
+    }
+    const terminalRecord: PendingTerminalOpen = {
+      version: PENDING_TERMINAL_OPEN_VERSION,
+      target: { scheme: "vscode-remote", authority, path: targetPath },
+      createdAt,
+    }
+    try {
+      await ports.writeTerminalPending(terminalRecord)
+    } catch {
+      await safeClearTerminalPending(ports)
+      return finish({ kind: "failed", category: "pending" }, ports)
+    }
     try {
       const opened = await ports.openFolder(uri, { forceNewWindow: true })
       if (opened === false) {
-        await safeClearPending(ports)
+        await safeClearTerminalPending(ports)
         return finish({ kind: "failed", category: "open-folder" }, ports)
       }
     } catch {
-      await safeClearPending(ports)
+      await safeClearTerminalPending(ports)
       return finish({ kind: "failed", category: "open-folder" }, ports)
     }
     return {
@@ -513,18 +693,11 @@ export async function openDirectoryTarget(
     return finish({ kind: "failed", category: "open-folder" }, ports)
   }
 
-  let now: unknown
-  try {
-    now = ports.now()
-  } catch {
+  const createdAt = safeNow(ports)
+  if (createdAt === undefined) {
     await safeClearPending(ports)
     return finish({ kind: "failed", category: "pending" }, ports)
   }
-  if (typeof now !== "number" || !Number.isFinite(now) || now < 0) {
-    await safeClearPending(ports)
-    return finish({ kind: "failed", category: "pending" }, ports)
-  }
-  const createdAt = now
   const record: PendingDirectoryOpen = {
     version: PENDING_DIRECTORY_OPEN_VERSION,
     authority,
@@ -734,6 +907,208 @@ export async function consumePendingDirectoryOpen(
 
   await clear()
   return { kind: "opened", authority: record.authority, path: record.path }
+}
+
+export type ConsumePendingTerminalOpenPorts = {
+  currentLocalFolders(): Promise<readonly string[]> | readonly string[]
+  currentRemoteFolders():
+    | Promise<readonly CurrentRemoteFolder[]>
+    | readonly CurrentRemoteFolder[]
+  resolveDistro(): Promise<string | undefined> | string | undefined
+  resolveOpencodePath(distro: string): Promise<string | undefined> | string | undefined
+  createTerminal(options: { name: string; args: string[] }): Promise<void> | void
+  clearPending(): Promise<void> | void
+  now(): number
+  isTrusted?(): boolean
+  isVirtualWorkspace?(): boolean
+  warn?(message: string): void
+}
+
+export type ConsumePendingTerminalOpenResult =
+  | { kind: "ignored" }
+  | {
+      kind: "opened"
+      scheme: "file" | "vscode-remote"
+      distro: string
+      directory: string
+      opencodePath: string
+    }
+  | {
+      kind: "cleared"
+      reason: "invalid" | "expired" | "mismatch" | "failed" | "untrusted" | "virtual-workspace"
+    }
+
+/**
+ * Consume the one-shot pending terminal record written by the new-window
+ * action. A fresh record matching this window opens an integrated terminal
+ * running wsl.exe and the OpenCode TUI in the target directory. Invalid,
+ * expired, mismatched, blocked, or failed records clear without opening.
+ */
+export async function consumePendingTerminalOpen(
+  raw: unknown,
+  ports: ConsumePendingTerminalOpenPorts,
+): Promise<ConsumePendingTerminalOpenResult> {
+  if (raw === undefined || raw === null) return { kind: "ignored" }
+
+  const clear = async (): Promise<void> => {
+    try {
+      await ports.clearPending()
+    } catch {
+      // Clearing is best-effort.
+    }
+  }
+  const safeWarn = (message: string): void => {
+    try {
+      ports.warn?.(message)
+    } catch {
+      // Warnings are best-effort.
+    }
+  }
+
+  const record = parsePendingTerminalOpen(raw)
+  if (!record) {
+    await clear()
+    return { kind: "cleared", reason: "invalid" }
+  }
+  let now = Number.NaN
+  try {
+    now = ports.now()
+  } catch {
+    now = Number.NaN
+  }
+  if (!isPendingTerminalOpenFresh(record, now)) {
+    await clear()
+    return { kind: "cleared", reason: "expired" }
+  }
+
+  let matches = false
+  if (record.target.scheme === "vscode-remote") {
+    const target = record.target
+    let folders: readonly CurrentRemoteFolder[] = []
+    try {
+      const listed = await ports.currentRemoteFolders()
+      folders = Array.isArray(listed) ? listed : []
+    } catch {
+      folders = []
+    }
+    matches = folders.some(
+      (folder) =>
+        asRecord(folder) !== undefined &&
+        folder.authority === target.authority &&
+        folder.path === target.path,
+    )
+  } else {
+    const target = record.target
+    let folders: readonly string[] = []
+    try {
+      const listed = await ports.currentLocalFolders()
+      folders = Array.isArray(listed) ? listed : []
+    } catch {
+      folders = []
+    }
+    const expected = windowsPathKey(target.path)
+    matches =
+      expected !== undefined &&
+      folders.some((folder) => windowsPathKey(folder) === expected)
+  }
+  if (!matches) {
+    await clear()
+    return { kind: "cleared", reason: "mismatch" }
+  }
+
+  let blocked: "untrusted" | "virtual-workspace" | undefined
+  if (ports.isTrusted) {
+    let trusted = false
+    try {
+      trusted = ports.isTrusted() === true
+    } catch {
+      trusted = false
+    }
+    if (!trusted) blocked = "untrusted"
+  }
+  if (blocked === undefined && ports.isVirtualWorkspace) {
+    let virtual = true
+    try {
+      virtual = ports.isVirtualWorkspace() !== false
+    } catch {
+      virtual = true
+    }
+    if (virtual) blocked = "virtual-workspace"
+  }
+  if (blocked !== undefined) {
+    safeWarn(`OpenCode: pending OpenCode terminal blocked (${blocked}).`)
+    await clear()
+    return { kind: "cleared", reason: blocked }
+  }
+
+  let distro: string | undefined
+  if (record.target.scheme === "vscode-remote") {
+    distro = normalizeDistroName(record.target.authority.slice(4))
+  } else {
+    try {
+      distro = normalizeDistroName(await ports.resolveDistro())
+    } catch {
+      distro = undefined
+    }
+  }
+  if (distro === undefined) {
+    safeWarn(
+      "OpenCode: could not resolve WSL distribution for pending OpenCode terminal (distro-unavailable).",
+    )
+    await clear()
+    return { kind: "cleared", reason: "failed" }
+  }
+
+  const directory =
+    record.target.scheme === "vscode-remote"
+      ? record.target.path
+      : windowsPathToWslPath(record.target.path)
+  if (directory === undefined || !isCleanAbsolutePosix(directory, true)) {
+    safeWarn("OpenCode: could not convert target path for pending OpenCode terminal (failed:pending).")
+    await clear()
+    return { kind: "cleared", reason: "failed" }
+  }
+
+  let opencodePathRaw: unknown
+  try {
+    opencodePathRaw = await ports.resolveOpencodePath(distro)
+  } catch {
+    opencodePathRaw = undefined
+  }
+  if (typeof opencodePathRaw !== "string" || !isCleanAbsolutePosix(opencodePathRaw, false)) {
+    safeWarn(
+      "OpenCode: could not resolve opencode executable for pending terminal (opencode-missing).",
+    )
+    await clear()
+    return { kind: "cleared", reason: "failed" }
+  }
+  const opencodePath = opencodePathRaw
+
+  let args: string[]
+  try {
+    args = buildOpenCodeTerminalArgs({ distro, directory, opencodePath })
+  } catch {
+    safeWarn("OpenCode: could not build pending OpenCode terminal command (failed:pending).")
+    await clear()
+    return { kind: "cleared", reason: "failed" }
+  }
+
+  try {
+    await ports.createTerminal({ name: openCodeTerminalName(directory), args })
+  } catch {
+    safeWarn("OpenCode: could not open pending OpenCode terminal (failed:terminal).")
+    await clear()
+    return { kind: "cleared", reason: "failed" }
+  }
+
+  await clear()
+  return {
+    kind: "opened",
+    scheme: record.target.scheme,
+    distro,
+    directory,
+    opencodePath,
+  }
 }
 
 export type ExtractedDirectoryActionArgument =

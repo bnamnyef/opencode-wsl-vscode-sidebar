@@ -1,6 +1,6 @@
 # opencode-wsl-vscode-sidebar 实施计划
 
-- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）、v0.2.1（中文界面本地化）与 v0.2.2（修复更多会话 QuickPick 未批准 API）已实现（AC-12、AC-35 待验收；v0.2.1 中文界面已验收；v0.2.2 真实界面验收已完成；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
+- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）、v0.2.1（中文界面本地化）与 v0.2.2（修复更多会话 QuickPick 未批准 API）与 v0.2.3（新窗口自动打开 WSL 与 OpenCode 终端）已实现（AC-12、AC-35 待验收；v0.2.1 中文界面已验收；v0.2.2 真实界面验收已完成；v0.2.3 真实新窗口验收待执行；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
 - 日期：2026-12-27
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
@@ -511,6 +511,13 @@ opencode-wsl-vscode-sidebar/
 - 修复：移除 QuickPick 项的 `tooltip` 字段及 `localizeTooltip` 导入；QuickPick 项仅保留稳定字段 `label`、`description`、`detail`、`iconPath` 与扩展字段 `row`；树节点 tooltip 的 `localizeTooltip` 保持不变；`package.json`、`package-lock.json` 与清单测试期望版本升至 `0.2.2`。
 - 测试：新增 `test/core/pickers.test.ts`（2 个用例，使用 VS Code 桩模块加载真实适配层），先红后绿；全量 209 个测试通过。
 - 验证：`npm run check`、`check.py --git --language`、`npm run bundle`、`npm run package`（12 个条目，49.67 KB）通过；真实 Windows VS Code 安装 `0.2.2` 并 Reload Window 后点击 `… N more` 打开 QuickPick、Escape 取消无副作用、选中会话进入终端，`renderer.log` 无 `quickPickItemTooltip`/`command failed` 新错误。
+
+## 13.3 v0.2.3 实施与验证记录（新窗口自动打开 WSL 与 OpenCode 终端）
+
+- 规格：新增 `docs/specs/v023-new-window-terminal.md`（AC-58、AC-59、AC-60）。
+- 核心：`src/core/paths.ts` 新增 `windowsPathToWslPath`；`src/core/directory-actions.ts` 新增 `PENDING_TERMINAL_OPEN_KEY`/TTL/版本、`PendingTerminalOpen`、`buildOpenCodeTerminalArgs`、`parsePendingTerminalOpen`、`isPendingTerminalOpenFresh`、`consumePendingTerminalOpen` 与终端名称纯函数；新窗口分支在 `openFolder` 前写入记录，`now()`/写入/`openFolder` 失败时清除记录，当前窗口动作保持不变。
+- 适配与激活：`src/vscode/directory-targets.ts` 实现新记录读写清除、`currentLocalFolders`、`resolveDistroForTerminal`、`resolveOpencodeForTerminal`、`createWslOpenCodeTerminal`（`wsl.exe` 为 `shellPath`、参数数组为 `shellArgs`、本地 cwd、`show()`）；`src/vscode/extension.ts` 激活时消费目录与终端 pending；`src/vscode/l10n.ts` 增加动态 blocked 模板本地化；`package.json` 版本 `0.2.3` 且 `activationEvents` 增加 `onStartupFinished`。
+- 测试：新增 `test/core/pending-terminal.test.ts` 与目录动作/清单/路径测试，先 Red 后 Green；221 个测试通过。
 
 ## 13. v0.2.0 实施与验证记录
 
