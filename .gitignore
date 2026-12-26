@@ -25,3 +25,10 @@ Thumbs.db
 /_history/
 /variants/
 /docs/
+
+# Swarm process records and worktrees
+/.swarm/
+/.worktrees/
+
+# Local temporary draft (not tracked)
+/QUESTIONS.md
