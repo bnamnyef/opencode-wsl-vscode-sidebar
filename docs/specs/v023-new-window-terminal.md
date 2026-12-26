@@ -77,8 +77,14 @@ v0.2.2 中，通过“在新窗口中连接目标”打开新窗口后，新窗�
 ## 实现与验证记录
 
 - 2026-12-27 初始版本，新增 AC-58、AC-59、AC-60，版本目标 `0.2.3`。
-- 2026-12-27 实现 v0.2.3：先写失败测试（`node --test test/core/pending-terminal.test.ts` Red：缺少 `PENDING_TERMINAL_OPEN_KEY` 等新导出；`manifest.test.ts` 版本/激活事件/适配层断言失败），再实现核心纯函数、适配层、激活入口、本地化与清单版本；`npm run check` 通过（221/221），AC-58 至 AC-60 勾选。真实 Windows 新窗口自动终端验收由主会话合并后执行。
+- 2026-12-27 实现 v0.2.3：先写失败测试（`node --test test/core/pending-terminal.test.ts` Red：缺少 `PENDING_TERMINAL_OPEN_KEY` 等新导出；`manifest.test.ts` 版本/激活事件/适配层断言失败），再实现核心纯函数、适配层、激活入口、本地化与清单版本；`npm run check` 通过（221/221），AC-58 至 AC-60 勾选。
+- 2026-12-27 打包安装与真实 Windows 界面验收（`0.2.3` 打包为 `opencode-wsl-vscode-sidebar-023.vsix`，安装至 `lobmag.opencode-wsl-vscode-sidebar-0.2.3` 并 Reload Window 后）：
+  - WSL 目标：对项目 `literature-reading` 触发“在新窗口中连接目标”，新窗口 `literature-reading [WSL: WSLU2404]` 打开；`exthost.log` 记录 `activationEvent: 'onStartupFinished'`；新窗口自动弹出终端“OpenCode · literature-reading ...”并显示 OpenCode 界面（无 `--session`）；`state.vscdb` 中 `opencodeProjects.pendingTerminalOpen` 已清除；新窗口 workspaceStorage 无 `lastSessionID`，主窗口 `lastSessionID` 保持 `ses_d4cf6a1c0ffe1WQJSrl77Jp4qi` 不变；日志无本扩展新增错误。
+  - Windows 目标：对项目 `WeChatArchive_v261114`（`/mnt/d/Project_BaiRN/WeChatArchive_v261114`）触发“在新窗口中连接目标”，新窗口打开该本地 Windows 文件夹；自动终端的 OpenCode 界面工作目录显示 `.../Project_/WeChatArchive_v261114:main`，验证 Windows 路径转换为 `/mnt/d/...` 并以参数数组启动成功；`pendingTerminalOpen` 已清除，新窗口未写 `lastSessionID`。
+  - 同时确认点击当前项目行“在新窗口中连接目标”在目标与当前窗口相同时仅聚焦当前窗口（VS Code `openFolder` 行为），随后测试不同项目目录成功；当前窗口动作仍创建“OpenCode · Directory ...”终端。
+  - 限制：真实 Windows 下 AC-35 其余子场景（`~` 路径、空格/中文项目、未连接其他发行版、Remote-WSL 缺失/发行版不存在）与旧 AC-12 仍保持 `[ ]`，不伪造通过。
 
 ## 变更记录
 
 - 2026-12-27 初始版本，新增 AC-58、AC-59、AC-60。
+- 2026-12-27 完成实现、221 测试通过、VSIX 打包与真实 Windows WSL/Windows 目标新窗口自动终端验收。

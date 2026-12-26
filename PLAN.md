@@ -1,6 +1,6 @@
 # opencode-wsl-vscode-sidebar 实施计划
 
-- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）、v0.2.1（中文界面本地化）与 v0.2.2（修复更多会话 QuickPick 未批准 API）与 v0.2.3（新窗口自动打开 WSL 与 OpenCode 终端）已实现（AC-12、AC-35 待验收；v0.2.1 中文界面已验收；v0.2.2 真实界面验收已完成；v0.2.3 真实新窗口验收待执行；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
+- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）、v0.2.1（中文界面本地化）与 v0.2.2（修复更多会话 QuickPick 未批准 API）与 v0.2.3（新窗口自动打开 WSL 与 OpenCode 终端）已实现（AC-12、AC-35 待验收；v0.2.1 中文界面已验收；v0.2.2 真实界面验收已完成；v0.2.3 真实新窗口验收已完成；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
 - 日期：2026-12-27
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
@@ -518,6 +518,7 @@ opencode-wsl-vscode-sidebar/
 - 核心：`src/core/paths.ts` 新增 `windowsPathToWslPath`；`src/core/directory-actions.ts` 新增 `PENDING_TERMINAL_OPEN_KEY`/TTL/版本、`PendingTerminalOpen`、`buildOpenCodeTerminalArgs`、`parsePendingTerminalOpen`、`isPendingTerminalOpenFresh`、`consumePendingTerminalOpen` 与终端名称纯函数；新窗口分支在 `openFolder` 前写入记录，`now()`/写入/`openFolder` 失败时清除记录，当前窗口动作保持不变。
 - 适配与激活：`src/vscode/directory-targets.ts` 实现新记录读写清除、`currentLocalFolders`、`resolveDistroForTerminal`、`resolveOpencodeForTerminal`、`createWslOpenCodeTerminal`（`wsl.exe` 为 `shellPath`、参数数组为 `shellArgs`、本地 cwd、`show()`）；`src/vscode/extension.ts` 激活时消费目录与终端 pending；`src/vscode/l10n.ts` 增加动态 blocked 模板本地化；`package.json` 版本 `0.2.3` 且 `activationEvents` 增加 `onStartupFinished`。
 - 测试：新增 `test/core/pending-terminal.test.ts` 与目录动作/清单/路径测试，先 Red 后 Green；221 个测试通过。
+- 验证：`check.py --git --language` 5 spec(s), 0 error / 0 warning；`npm run bundle` 生成 `dist/extension.js` 146.87 KB；`npm run package` 生成 VSIX（12 个条目，51.73 KB）；真实 Windows 安装 `0.2.3` 并 Reload Window 后，对 WSL 项目 `literature-reading` 与 Windows 项目 `WeChatArchive_v261114` 触发“在新窗口中连接目标”，新窗口分别打开远程/本地目录并通过 `onStartupFinished` 自动弹出 OpenCode 终端（无 `--session`），`pendingTerminalOpen` 清除、`lastSessionID` 不变、无本扩展新增错误。
 
 ## 13. v0.2.0 实施与验证记录
 
