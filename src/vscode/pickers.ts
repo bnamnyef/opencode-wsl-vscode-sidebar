@@ -10,7 +10,7 @@ import {
   type QuickPickIconKind,
   type QuickPickRow,
 } from "../core/presenter.ts"
-import { localizeTooltip, t } from "./l10n.ts"
+import { t } from "./l10n.ts"
 
 export type SessionQuickPickItem = vscode.QuickPickItem & {
   row: QuickPickRow
@@ -37,7 +37,6 @@ export function toQuickPickItems(rows: readonly QuickPickRow[]): SessionQuickPic
     description: row.description.replace(/ · Running$/, ` · ${t("Running")}`),
     detail: row.detail,
     iconPath: quickPickIcon(row.icon),
-    tooltip: localizeTooltip(row.tooltip),
     row,
   }))
 }
