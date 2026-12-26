@@ -1,7 +1,7 @@
 ---
 id: target-path-actions
 title: 目标路径分类与悬停快捷动作
-status: draft
+status: active
 created: 2026-12-26
 updated: 2026-12-26
 owner: lobmag
@@ -47,7 +47,7 @@ owner: lobmag
 
 ## 验收标准
 
-- [ ] **AC-27**：Given 路径表包含 `/mnt/c`、`/mnt/c/Users/a b/项目`、`C:\Users\a b\项目`、`C:/Users/x`、`/home/lobmag/work`、`~`、`~/x`、`/mnt/wsl`、`/mnt/wslg/foo`、`/mnt/cc/x`、`/mnt/foo`、`/mnt/c/a/../b`、`/mnt/c/../../Windows`、`C:\..\x`、空串、`relative/path`、`~user`、UNC `\\server\share`、含 C0/C1/U+2028/U+2029/BiDi/零宽字符的路径，When 调用纯路径分类函数，Then `/mnt/&lt;单个 ASCII 字母&gt;(/...)?` 与原生盘符路径归 Windows（`/mnt/c`→`C:\`、盘符大写、分隔符 `\`、保留空格/Unicode/`%?#`，`X:/` 规范为 `X:\`）；`/home/...`、`~`、`~/x`、`/mnt/wsl*`、`/mnt/cc`、`/mnt/foo` 等绝对 POSIX 路径归 WSL 且 `~`/`~/` 标记需在目标发行版展开；含任意 `..` 路径段、空/全空白/相对/`~user`/UNC/盘符相对/控制/BiDi/零宽均为 invalid，不打开任何目标。
+- [x] **AC-27**：Given 路径表包含 `/mnt/c`、`/mnt/c/Users/a b/项目`、`C:\Users\a b\项目`、`C:/Users/x`、`/home/lobmag/work`、`~`、`~/x`、`/mnt/wsl`、`/mnt/wslg/foo`、`/mnt/cc/x`、`/mnt/foo`、`/mnt/c/a/../b`、`/mnt/c/../../Windows`、`C:\..\x`、空串、`relative/path`、`~user`、UNC `\\server\share`、含 C0/C1/U+2028/U+2029/BiDi/零宽字符的路径，When 调用纯路径分类函数，Then `/mnt/&lt;单个 ASCII 字母&gt;(/...)?` 与原生盘符路径归 Windows（`/mnt/c`→`C:\`、盘符大写、分隔符 `\`、保留空格/Unicode/`%?#`，`X:/` 规范为 `X:\`）；`/home/...`、`~`、`~/x`、`/mnt/wsl*`、`/mnt/cc`、`/mnt/foo` 等绝对 POSIX 路径归 WSL 且 `~`/`~/` 标记需在目标发行版展开；含任意 `..` 路径段、空/全空白/相对/`~user`/UNC/盘符相对/控制/BiDi/零宽均为 invalid，不打开任何目标。
 - [ ] **AC-28**：Given 项目行动作目标为项目 canonical P，会话行目标为 `session.location.directory` D，When 构建行并触发动作，Then 项目目标必须为 P；会话 D 为非空字符串时目标必须为 D（即使 D 非法也原样交给动作拒绝，不回退项目 P），D 缺失或为空字符串时回退 P；当 D 为非空但相对路径/含任意 `..` 段/控制字符/BiDi/零宽或非法时拒绝并提示且不回退；动作不调用会话预检、不创建会话终端、不写 `lastSessionID`。
 - [ ] **AC-29**：Given 目标分类为 Windows 路径 W 且工作区受信任非虚拟，When 触发“在当前窗口终端中打开”，Then 适配器调用 `window.createTerminal` 传入本地 `cwd: Uri.file(W)` 并调用 `show()`，不调用 `wsl.exe`、Remote-WSL 或 `vscode.openFolder`；When 触发“在新窗口中连接”，Then 调用 `vscode.openFolder(Uri.file(W), { forceNewWindow: true })`，不触发 Remote-WSL；含空格/非 ASCII/`%?#` 路径经 Uri 安全传递，不拼 shell 字符串。
 - [ ] **AC-30**：Given 目标分类为 WSL 路径 P，目标发行版 D 为配置值或只读解析的默认发行版，Remote-WSL 已安装且工作区受信任非虚拟，若为 `~`/`~/` 先在 D 内以参数数组静态脚本（路径作为位置参数，不插入脚本文本）展开并校验绝对 POSIX/无控制字符，When 触发动作，Then 适配器用 `Uri.from({ scheme: "vscode-remote", authority: "wsl+" + D, path: P' })` 构造目标 URI；当前窗口已连接同一发行版时调用 `createTerminal` 并以该远端 Uri 为 cwd 打开集成终端；当前窗口未连接或连接其他发行版时调用 `vscode.openFolder(uri, { forceReuseWindow: true })` 连接并打开目录，并通过 `globalState` 单键 `opencodeProjects.pendingDirectoryOpen` 写入一次性的 `{ version: 1, authority, path, createdAt }` 记录（TTL 30000 ms，单条覆盖旧值）；窗口在 30000 ms 内以同一 authority 激活且路径精确匹配时调用远端终端打开并清除记录，过期/不匹配/失败清除且不打开；新窗口调用 `vscode.openFolder(uri, { forceNewWindow: true })` 且不写 pending；`~` 展开失败提示且零打开调用；动作不启动会话、不写 `lastSessionID`。
@@ -102,9 +102,11 @@ owner: lobmag
 
 ## 实现与验证记录
 
-- 阶段 0：规格与文档切片建立 AC-27 至 AC-35 冻结文本与版本范围说明；实现与验证记录待阶段 1 自动化测试补充。
+- 阶段 0：规格与文档切片建立 AC-27 至 AC-35 冻结文本与版本范围说明（commit `5644583`）；实现与验证记录待后续自动化测试补充。
+- 阶段 1：`test/core/paths.test.ts` 以 `npm run check` 先红（缺少 `src/core/paths.ts`，TS2307 / 退出码 2），实现 `src/core/paths.ts` 后全绿（171 个测试通过）；AC-27 覆盖 Windows/WSL/invalid 表、`isVirtualWorkspace`、`buildTildeExpandArgs` 静态脚本与位置参数、`parseTildeExpandOutput` 与远程 URI 构造。
 - 自动化核心测试、静态清单/架构测试与打包验证在后续切片记录；AC-35 保持手工待验。
 
 ## 变更记录
 
-- 2026-12-26 初始版本，冻结 AC-27 至 AC-35（status=draft）
+- 2026-12-26 初始版本，冻结 AC-27 至 AC-35（status=draft，commit `5644583`）
+- 2026-12-26 实现路径分类、虚拟工作区判定、`~` 展开参数/输出解析与远程 URI 构造（AC-27，status=active）
