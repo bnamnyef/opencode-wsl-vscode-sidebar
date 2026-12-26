@@ -1,4 +1,4 @@
-// @spec:target-path-actions @ac:AC-27
+// @spec:target-path-actions @ac:AC-27 @ac:AC-30 @ac:AC-34
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
@@ -6,6 +6,7 @@ import {
   buildTildeExpandArgs,
   classifyTargetPath,
   isVirtualWorkspace,
+  normalizeDistroName,
   parseTildeExpandOutput,
   remoteAuthorityForDistro,
 } from "../../src/core/paths.ts"
@@ -213,6 +214,53 @@ test("parseTildeExpandOutput accepts clean absolute POSIX paths and rejects unsa
   }
 })
 
+test("normalizeDistroName and tilde args reject whitespace, URI delimiters, and dot-dot segments", () => {
+  assert.equal(normalizeDistroName("Ubuntu"), "Ubuntu")
+  assert.equal(normalizeDistroName(" Ubuntu-22.04 "), "Ubuntu-22.04")
+  for (const bad of [
+    "",
+    "   ",
+    "Ubuntu 22.04",
+    "a@b",
+    "a#b",
+    "a?b",
+    "a:b",
+    "a/b",
+    "a\\b",
+    ".",
+    "..",
+    "Bad\u0000Name",
+    "x\u202e",
+  ]) {
+    assert.equal(normalizeDistroName(bad), undefined, JSON.stringify(bad))
+  }
+  for (const bad of ["a b", "a@b", "a#b", "a?b", "a:b", "a/b", "a\\b", "../x"]) {
+    assert.equal(remoteAuthorityForDistro(bad), undefined, bad)
+  }
+  assert.equal(remoteAuthorityForDistro("Ubuntu"), "wsl+Ubuntu")
+
+  for (const badPath of ["~/../x", "~/a/../b"]) {
+    assert.throws(() => buildTildeExpandArgs(badPath, "Ubuntu"))
+  }
+  for (const badDistro of [
+    "a b",
+    "a@b",
+    "a#b",
+    "a?b",
+    "a:b",
+    "a/b",
+    "a\\b",
+    "../x",
+    42 as unknown as string,
+  ]) {
+    assert.throws(() => buildTildeExpandArgs("~/x", badDistro), String(badDistro))
+  }
+  assert.equal(buildTildeExpandArgs("~", "").includes("-d"), false)
+  assert.equal(buildTildeExpandArgs("~", undefined).includes("-d"), false)
+  const normalized = buildTildeExpandArgs("~/x", " Ubuntu ")
+  assert.deepEqual(normalized.slice(0, 2), ["-d", "Ubuntu"])
+})
+
 test("remote authority and URI parts are built from valid distro and path and reject invalid input", () => {
   assert.equal(remoteAuthorityForDistro("Ubuntu"), "wsl+Ubuntu")
   assert.equal(remoteAuthorityForDistro(" Ubuntu "), "wsl+Ubuntu")
@@ -223,6 +271,13 @@ test("remote authority and URI parts are built from valid distro and path and re
   assert.equal(remoteAuthorityForDistro(42), undefined)
   assert.equal(remoteAuthorityForDistro("Ubuntu\n"), undefined)
   assert.equal(remoteAuthorityForDistro("Ubuntu\u202e"), undefined)
+  assert.equal(remoteAuthorityForDistro("Ubuntu 22.04"), undefined)
+  assert.equal(remoteAuthorityForDistro("a@b"), undefined)
+  assert.equal(remoteAuthorityForDistro("a#b"), undefined)
+  assert.equal(remoteAuthorityForDistro("a?b"), undefined)
+  assert.equal(remoteAuthorityForDistro("a:b"), undefined)
+  assert.equal(remoteAuthorityForDistro("a/b"), undefined)
+  assert.equal(remoteAuthorityForDistro("a\\b"), undefined)
 
   assert.deepEqual(buildRemoteUriParts("Ubuntu", "/home/a b/项目"), {
     scheme: "vscode-remote",

@@ -11,6 +11,7 @@ import {
   buildRemoteUriParts,
   classifyTargetPath,
   hasUnsafeChars,
+  normalizeDistroName,
   parseTildeExpandOutput,
   remoteAuthorityForDistro,
   type RemoteUriParts,
@@ -125,6 +126,7 @@ export type ResolveTargetDistroResult =
         | "configured-invalid"
         | "configured-missing"
         | "no-default"
+        | "ambiguous-default"
     }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -154,15 +156,6 @@ export function resolveDirectoryTarget(input: unknown): string | undefined {
     return projectKey
   }
   return undefined
-}
-
-function normalizeDistroName(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  if (hasUnsafeChars(value)) return undefined
-  const trimmed = value.trim()
-  if (trimmed.length === 0) return undefined
-  if (trimmed.includes("/") || trimmed.includes("\\")) return undefined
-  return trimmed
 }
 
 function normalizeDistroEntries(distros: unknown): WslDistroEntry[] {
@@ -223,7 +216,10 @@ export function resolveTargetDistro(
 
   if (entries.length === 0) return { kind: "unavailable", reason: "empty-list" }
   const defaults = entries.filter((entry) => entry.isDefault === true)
-  if (defaults.length > 0) {
+  if (defaults.length > 1) {
+    return { kind: "unavailable", reason: "ambiguous-default" }
+  }
+  if (defaults.length === 1) {
     return { kind: "resolved", distro: defaults[0].name }
   }
   const uniqueNames = [...new Set(entries.map((entry) => entry.name))]
@@ -231,6 +227,52 @@ export function resolveTargetDistro(
     return { kind: "resolved", distro: uniqueNames[0] }
   }
   return { kind: "unavailable", reason: "no-default" }
+}
+
+/**
+ * Decode `wsl.exe --list --verbose` output. Supports UTF-16LE with optional
+ * BOM, UTF-16LE detected by NUL bytes, and UTF-8 fallback. BOMs and NULs are
+ * stripped so localized headers and names parse cleanly.
+ */
+export function decodeWslListOutput(raw: Buffer | Uint8Array | string): string {
+  if (typeof raw === "string") {
+    return raw.replace(/^\ufeff/, "").replace(/\u0000/g, "")
+  }
+  const buffer = Buffer.isBuffer(raw) ? raw : Buffer.from(raw)
+  let text: string
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+    text = buffer.subarray(2).toString("utf16le")
+  } else if (buffer.length > 0 && buffer.length % 2 === 0 && buffer.includes(0)) {
+    text = buffer.toString("utf16le")
+  } else {
+    text = buffer.toString("utf8")
+  }
+  return text.replace(/^\ufeff/, "").replace(/\u0000/g, "")
+}
+
+/**
+ * Parse read-only distro list rows. Rows are identified by the trailing
+ * state + numeric version columns, so localized/header lines are ignored
+ * regardless of their position. Names keep spaces/Unicode; duplicates keep
+ * the first entry and unsafe names are skipped.
+ */
+export function parseWslDistroList(raw: Buffer | Uint8Array | string): WslDistroEntry[] {
+  const text = decodeWslListOutput(raw)
+  const entries: WslDistroEntry[] = []
+  const seen = new Set<string>()
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line.length === 0) continue
+    const match = line.match(/^(\*)?\s*(.+?)\s+\S+\s+\d+$/)
+    if (!match) continue
+    const isDefault = match[1] === "*"
+    const name = match[2].trim()
+    if (name.length === 0 || hasUnsafeChars(name) || /[\/\\]/.test(name)) continue
+    if (seen.has(name)) continue
+    seen.add(name)
+    entries.push({ name, isDefault })
+  }
+  return entries
 }
 
 /** Safe warning message for every non-opened directory action result. */
@@ -366,7 +408,15 @@ export async function openDirectoryTarget(
     }
   }
 
-  // WSL target.
+  // WSL target: check Remote-WSL before running any read-only wsl.exe call.
+  let hasRemote = false
+  try {
+    hasRemote = ports.hasRemoteWsl() === true
+  } catch {
+    hasRemote = false
+  }
+  if (!hasRemote) return finish({ kind: "remote-wsl-missing" }, ports)
+
   let distros: readonly WslDistroEntry[]
   try {
     const listed = await ports.listDistros()
@@ -389,14 +439,6 @@ export async function openDirectoryTarget(
   if (authority === undefined) {
     return finish({ kind: "distro-unavailable", reason: "configured-invalid" }, ports)
   }
-
-  let hasRemote = false
-  try {
-    hasRemote = ports.hasRemoteWsl() === true
-  } catch {
-    hasRemote = false
-  }
-  if (!hasRemote) return finish({ kind: "remote-wsl-missing" }, ports)
 
   let targetPath = classified.path
   if (classified.needsTildeExpansion) {
@@ -471,8 +513,18 @@ export async function openDirectoryTarget(
     return finish({ kind: "failed", category: "open-folder" }, ports)
   }
 
-  const now = ports.now()
-  const createdAt = typeof now === "number" && Number.isFinite(now) && now >= 0 ? now : 0
+  let now: unknown
+  try {
+    now = ports.now()
+  } catch {
+    await safeClearPending(ports)
+    return finish({ kind: "failed", category: "pending" }, ports)
+  }
+  if (typeof now !== "number" || !Number.isFinite(now) || now < 0) {
+    await safeClearPending(ports)
+    return finish({ kind: "failed", category: "pending" }, ports)
+  }
+  const createdAt = now
   const record: PendingDirectoryOpen = {
     version: PENDING_DIRECTORY_OPEN_VERSION,
     authority,
@@ -573,12 +625,18 @@ export type ConsumePendingDirectoryOpenPorts = {
   openRemoteTerminal(target: { authority: string; path: string }): Promise<void> | void
   clearPending(): Promise<void> | void
   now(): number
+  isTrusted?(): boolean
+  isVirtualWorkspace?(): boolean
+  warn?(message: string): void
 }
 
 export type ConsumePendingDirectoryOpenResult =
   | { kind: "ignored" }
   | { kind: "opened"; authority: string; path: string }
-  | { kind: "cleared"; reason: "invalid" | "expired" | "mismatch" | "failed" }
+  | {
+      kind: "cleared"
+      reason: "invalid" | "expired" | "mismatch" | "failed" | "untrusted" | "virtual-workspace"
+    }
 
 /**
  * Consume a pending record on activation. Same authority and exact path within
@@ -596,6 +654,13 @@ export async function consumePendingDirectoryOpen(
       await ports.clearPending()
     } catch {
       // Clearing is best-effort.
+    }
+  }
+  const safeWarn = (message: string): void => {
+    try {
+      ports.warn?.(message)
+    } catch {
+      // Warnings are best-effort and must not change the typed result.
     }
   }
 
@@ -634,9 +699,35 @@ export async function consumePendingDirectoryOpen(
     return { kind: "cleared", reason: "mismatch" }
   }
 
+  let blocked: "untrusted" | "virtual-workspace" | undefined
+  if (ports.isTrusted) {
+    let trusted = false
+    try {
+      trusted = ports.isTrusted() === true
+    } catch {
+      trusted = false
+    }
+    if (!trusted) blocked = "untrusted"
+  }
+  if (blocked === undefined && ports.isVirtualWorkspace) {
+    let virtual = true
+    try {
+      virtual = ports.isVirtualWorkspace() !== false
+    } catch {
+      virtual = true
+    }
+    if (virtual) blocked = "virtual-workspace"
+  }
+  if (blocked !== undefined) {
+    safeWarn(`OpenCode: pending directory open blocked (${blocked}).`)
+    await clear()
+    return { kind: "cleared", reason: blocked }
+  }
+
   try {
     await ports.openRemoteTerminal({ authority: record.authority, path: record.path })
   } catch {
+    safeWarn("OpenCode: could not open the pending WSL directory in a terminal (failed).")
     await clear()
     return { kind: "cleared", reason: "failed" }
   }
@@ -653,11 +744,11 @@ export type ExtractedDirectoryActionArgument =
       projectKey?: string
       rowKind?: "project" | "session"
     }
-  | { kind: "invalid"; reason: "missing" | "type" }
+  | { kind: "invalid"; reason: "missing" | "type" | "empty" }
 
 /**
  * Extract and type-check command arguments from a TreeNode (`{ row }`), a row
- * object, or a direct string target. Non-string fields or a missing
+ * object, or a direct string target. Empty/non-string fields or a missing
  * targetDirectory are rejected so the command can warn without acting.
  */
 export function extractDirectoryActionArgument(
@@ -669,6 +760,7 @@ export function extractDirectoryActionArgument(
     value = outer.row
   }
   if (typeof value === "string") {
+    if (value.length === 0) return { kind: "invalid", reason: "empty" }
     return { kind: "valid", targetDirectory: value }
   }
   const row = asRecord(value)
@@ -681,15 +773,20 @@ export function extractDirectoryActionArgument(
   if (typeof targetDirectory !== "string") {
     return { kind: "invalid", reason: "type" }
   }
+  if (targetDirectory.length === 0) {
+    return { kind: "invalid", reason: "empty" }
+  }
 
   let sessionID: string | undefined
   if (row.sessionID !== undefined && row.sessionID !== null) {
     if (typeof row.sessionID !== "string") return { kind: "invalid", reason: "type" }
+    if (row.sessionID.length === 0) return { kind: "invalid", reason: "empty" }
     sessionID = row.sessionID
   }
   let projectKey: string | undefined
   if (row.projectKey !== undefined && row.projectKey !== null) {
     if (typeof row.projectKey !== "string") return { kind: "invalid", reason: "type" }
+    if (row.projectKey.length === 0) return { kind: "invalid", reason: "empty" }
     projectKey = row.projectKey
   }
 

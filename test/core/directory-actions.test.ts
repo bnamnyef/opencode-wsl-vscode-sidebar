@@ -6,11 +6,13 @@ import {
   PENDING_DIRECTORY_OPEN_TTL_MS,
   PENDING_DIRECTORY_OPEN_VERSION,
   consumePendingDirectoryOpen,
+  decodeWslListOutput,
   directoryTargetWarning,
   extractDirectoryActionArgument,
   isPendingDirectoryOpenFresh,
   openDirectoryTarget,
   parsePendingDirectoryOpen,
+  parseWslDistroList,
   pendingDirectoryOpenMatches,
   resolveDirectoryTarget,
   resolveTargetDistro,
@@ -333,6 +335,47 @@ test("Windows terminal and openFolder failures return typed failed results with 
     assert.match(folder.calls.warn[0], /failed/)
     assert.match(folder.calls.warn[0], /open-folder/)
     assert.equal(folder.calls.createTerminal.length, 0)
+    assert.equal(folder.calls.clearPending, 0)
+  }
+})
+
+test("untrusted and virtual guard port exceptions fail closed with zero side effects", async () => {
+  for (const [overrides, expected] of [
+    [
+      {
+        isTrusted: () => {
+          throw new Error("trust check failed")
+        },
+      },
+      "untrusted",
+    ],
+    [
+      {
+        isVirtualWorkspace: () => {
+          throw new Error("virtual check failed")
+        },
+      },
+      "virtual-workspace",
+    ],
+    [
+      { isVirtualWorkspace: () => undefined as unknown as boolean },
+      "virtual-workspace",
+    ],
+  ] as const) {
+    const { ports, calls, extra } = makePorts(overrides)
+    const result = await openDirectoryTarget(
+      { target: "/home/lobmag/work", mode: "current-window" },
+      ports,
+    )
+    assert.equal(result.kind, expected)
+    assert.equal(calls.warn.length, 1)
+    assert.match(calls.warn[0], new RegExp(expected))
+    assert.equal(calls.listDistros, 0)
+    assert.equal(calls.hasRemoteWsl, 0)
+    assert.equal(calls.createTerminal.length, 0)
+    assert.equal(calls.openFolder.length, 0)
+    assertNoOpenSideEffects(calls)
+    assert.deepEqual(extra, { sessionExists: 0, openSession: 0, recordOpened: 0, launchSession: 0 })
   }
 })
 
@@ -544,6 +587,21 @@ test("distro resolution failures return distro-unavailable with warnings and zer
     },
     { getConfiguredDistro: () => "Bad\u0000Name", listDistros: async () => [{ name: "Bad\u0000Name" }] },
     {
+      getConfiguredDistro: () => "a@b",
+      listDistros: async () => [{ name: "a@b", isDefault: true }],
+    },
+    {
+      getConfiguredDistro: () => "Ubuntu 22.04",
+      listDistros: async () => [{ name: "Ubuntu 22.04", isDefault: true }],
+    },
+    {
+      getConfiguredDistro: () => "",
+      listDistros: async () => [
+        { name: "Ubuntu", isDefault: true },
+        { name: "Debian", isDefault: true },
+      ],
+    },
+    {
       getConfiguredDistro: () => "",
       listDistros: async () => {
         throw new Error("wsl list failed")
@@ -557,7 +615,8 @@ test("distro resolution failures return distro-unavailable with warnings and zer
       assert.equal(result.kind, "distro-unavailable")
       assert.equal(calls.warn.length, 1)
       assert.match(calls.warn[0], /distro-unavailable/)
-      assert.equal(calls.hasRemoteWsl, 0)
+      assert.equal(calls.hasRemoteWsl, 1)
+      assert.ok(calls.listDistros <= 1)
       assert.equal(calls.expandTilde.length, 0)
       assertNoOpenSideEffects(calls)
     }
@@ -572,10 +631,25 @@ test("missing Remote-WSL returns remote-wsl-missing for WSL targets without open
       assert.equal(result.kind, "remote-wsl-missing")
       assert.equal(calls.warn.length, 1)
       assert.match(calls.warn[0], /remote-wsl-missing/)
+      assert.equal(calls.listDistros, 0)
       assert.equal(calls.expandTilde.length, 0)
       assertNoOpenSideEffects(calls)
     }
   }
+
+  const precedence = makePorts({
+    hasRemoteWsl: () => false,
+    listDistros: async () => {
+      throw new Error("must not be called")
+    },
+  })
+  const result = await openDirectoryTarget(
+    { target: "/home/x", mode: "current-window" },
+    precedence.ports,
+  )
+  assert.equal(result.kind, "remote-wsl-missing")
+  assert.equal(precedence.calls.listDistros, 0)
+  assertNoOpenSideEffects(precedence.calls)
 })
 
 test("WSL openFolder rejection or false clears pending and returns failed with category", async () => {
@@ -639,6 +713,26 @@ test("WSL terminal and pending write failures return failed with category and cl
   assert.equal(pending.calls.clearPending, 1)
 })
 
+test("ports.now failure returns failed pending without throwing or writing", async () => {
+  const { ports, calls, getStored } = makePorts({
+    now: () => {
+      throw new Error("clock failed")
+    },
+  })
+  const result = await openDirectoryTarget(
+    { target: "/home/x", mode: "current-window" },
+    ports,
+  )
+  assert.equal(result.kind, "failed")
+  if (result.kind === "failed") assert.equal(result.category, "pending")
+  assert.equal(calls.warn.length, 1)
+  assert.match(calls.warn[0], /failed/)
+  assert.match(calls.warn[0], /pending/)
+  assert.equal(calls.writePending.length, 0)
+  assert.equal(calls.createTerminal.length, 0)
+  assert.equal(getStored(), undefined)
+})
+
 test("pending record writes overwrite the single record", async () => {
   let now = NOW
   const { ports, calls, getStored } = makePorts({ now: () => now })
@@ -673,6 +767,29 @@ test("resolveTargetDistro validates configured value and resolves default or uni
     kind: "unavailable",
     reason: "configured-invalid",
   })
+  for (const bad of [
+    "Ubuntu 22.04",
+    "a@b",
+    "a#b",
+    "a?b",
+    "a:b",
+    "a/b",
+    "a\\b",
+    "..",
+  ]) {
+    assert.deepEqual(
+      resolveTargetDistro(bad, both),
+      { kind: "unavailable", reason: "configured-invalid" },
+      bad,
+    )
+  }
+  assert.deepEqual(
+    resolveTargetDistro("", [
+      { name: "Ubuntu", isDefault: true },
+      { name: "Debian", isDefault: true },
+    ]),
+    { kind: "unavailable", reason: "ambiguous-default" },
+  )
   assert.deepEqual(resolveTargetDistro("", []), {
     kind: "unavailable",
     reason: "empty-list",
@@ -724,6 +841,14 @@ test("pending pure functions validate shape, freshness boundaries, and exact mat
     { ...valid, authority: "wsl+" },
     { ...valid, authority: 42 },
     { ...valid, authority: "wsl+Bad\u0000" },
+    { ...valid, authority: "wsl+Bad Name" },
+    { ...valid, authority: "wsl+a@b" },
+    { ...valid, authority: "wsl+a#b" },
+    { ...valid, authority: "wsl+a?b" },
+    { ...valid, authority: "wsl+a:b" },
+    { ...valid, authority: "wsl+a/b" },
+    { ...valid, authority: "wsl+a\\b" },
+    { ...valid, authority: "wsl+.." },
     { ...valid, path: "" },
     { ...valid, path: "relative" },
     { ...valid, path: "/home/../x" },
@@ -759,8 +884,12 @@ function makeConsumePorts(overrides: Partial<{
   openRemoteTerminal: (target: { authority: string; path: string }) => Promise<void> | void
   clearPending: () => Promise<void> | void
   now: () => number
+  isTrusted: () => boolean
+  isVirtualWorkspace: () => boolean
+  warn: (message: string) => void
 }> = {}) {
   const opened: Array<{ authority: string; path: string }> = []
+  const warnings: string[] = []
   let cleared = 0
   const ports = {
     currentRemoteFolders: async (): Promise<readonly CurrentRemoteFolder[]> => [
@@ -773,11 +902,17 @@ function makeConsumePorts(overrides: Partial<{
       cleared += 1
     },
     now: () => NOW + 1_000,
+    isTrusted: () => true,
+    isVirtualWorkspace: () => false,
+    warn: (message: string) => {
+      warnings.push(message)
+    },
     ...overrides,
   }
   return {
     ports,
     opened,
+    warnings,
     getCleared: () => cleared,
   }
 }
@@ -832,12 +967,100 @@ test("consumePendingDirectoryOpen ignores absent pending and clears invalid, exp
     ],
   ]
   for (const [raw, overrides, reason] of cases) {
-    const { ports, opened, getCleared } = makeConsumePorts(overrides)
+    const { ports, opened, warnings, getCleared } = makeConsumePorts(overrides)
     const result = await consumePendingDirectoryOpen(raw, ports)
     assert.deepEqual(result, { kind: "cleared", reason })
     assert.equal(opened.length, 0)
     assert.equal(getCleared(), 1)
+    if (reason === "failed") {
+      assert.equal(warnings.length, 1)
+      assert.match(warnings[0], /failed/)
+      assert.equal(/secret/.test(warnings[0]), false)
+    } else {
+      assert.equal(warnings.length, 0)
+    }
   }
+})
+
+test("consumePendingDirectoryOpen enforces trust/virtual guards with warning, clear, and zero opens", async () => {
+  const base: PendingDirectoryOpen = {
+    version: 1,
+    authority: "wsl+Ubuntu",
+    path: "/home/a b/项目",
+    createdAt: NOW,
+  }
+  const cases: Array<[Parameters<typeof makeConsumePorts>[0], string]> = [
+    [{ isTrusted: () => false }, "untrusted"],
+    [
+      {
+        isTrusted: () => {
+          throw new Error("trust failed")
+        },
+      },
+      "untrusted",
+    ],
+    [{ isVirtualWorkspace: () => true }, "virtual-workspace"],
+    [
+      {
+        isVirtualWorkspace: () => {
+          throw new Error("virtual failed")
+        },
+      },
+      "virtual-workspace",
+    ],
+  ]
+  for (const [overrides, reason] of cases) {
+    const { ports, opened, warnings, getCleared } = makeConsumePorts(overrides)
+    const result = await consumePendingDirectoryOpen(base, ports)
+    assert.deepEqual(result, { kind: "cleared", reason })
+    assert.equal(opened.length, 0)
+    assert.equal(getCleared(), 1)
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0], new RegExp(reason))
+    assert.equal(/secret/.test(warnings[0]), false)
+  }
+})
+
+test("decodeWslListOutput decodes UTF-16LE with/without BOM and falls back to UTF-8", () => {
+  const text = "NAME STATE VERSION\r\n* Ubuntu Running 2\r\nDebian Stopped 2\r\n"
+  const withBom = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")])
+  assert.equal(decodeWslListOutput(withBom), text)
+  assert.equal(decodeWslListOutput(Buffer.from(text, "utf16le")), text)
+  assert.equal(decodeWslListOutput(Buffer.from(text, "utf8")), text)
+  assert.equal(decodeWslListOutput(Buffer.from("\ufeff" + text, "utf8")), text)
+  assert.equal(decodeWslListOutput(text), text)
+  assert.equal(decodeWslListOutput(Buffer.alloc(0)), "")
+})
+
+test("parseWslDistroList handles localized headers, default markers, spaced/Unicode names, duplicates, and bad output", () => {
+  const sample = [
+    "  NAME            STATE           VERSION",
+    "* Ubuntu 22.04    Running         2",
+    "Debian            Stopped         2",
+    "Ubuntu 22.04      Stopped         2",
+    "名称              状态            版本",
+    "* 中文 发行版       Running         1",
+    "* Bad\u0001Name     Running         2",
+    "garbage line",
+    "",
+  ].join("\r\n")
+  assert.deepEqual(parseWslDistroList(sample), [
+    { name: "Ubuntu 22.04", isDefault: true },
+    { name: "Debian", isDefault: false },
+    { name: "中文 发行版", isDefault: true },
+  ])
+  assert.deepEqual(parseWslDistroList(""), [])
+  assert.deepEqual(parseWslDistroList("no distros here"), [])
+  assert.deepEqual(parseWslDistroList("*"), [])
+
+  const utf16 = Buffer.concat([
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from("NAME STATE VERSION\r\n* Ubuntu Running 2\r\n", "utf16le"),
+  ])
+  assert.deepEqual(parseWslDistroList(utf16), [{ name: "Ubuntu", isDefault: true }])
+  assert.deepEqual(parseWslDistroList(Buffer.from("Ubuntu Stopped 2\r\n", "utf8")), [
+    { name: "Ubuntu", isDefault: false },
+  ])
 })
 
 test("extractDirectoryActionArgument unwraps TreeNode.row and validates string/object/string-arg shapes", () => {
@@ -878,9 +1101,13 @@ test("extractDirectoryActionArgument unwraps TreeNode.row and validates string/o
       rowKind: "session",
     },
   )
+  assert.deepEqual(extractDirectoryActionArgument(""), {
+    kind: "invalid",
+    reason: "empty",
+  })
   assert.deepEqual(extractDirectoryActionArgument({ targetDirectory: "" }), {
-    kind: "valid",
-    targetDirectory: "",
+    kind: "invalid",
+    reason: "empty",
   })
 
   const invalid: Array<[unknown, string]> = [
@@ -892,9 +1119,13 @@ test("extractDirectoryActionArgument unwraps TreeNode.row and validates string/o
     [{ row: null }, "type"],
     [{ row: 42 }, "type"],
     [{ targetDirectory: 42 }, "type"],
+    [{ targetDirectory: null }, "missing"],
     [{ row: { targetDirectory: 7 } }, "type"],
     [{ row: { targetDirectory: "/ok", sessionID: 7 } }, "type"],
+    [{ row: { targetDirectory: "/ok", sessionID: "" } }, "empty"],
     [{ row: { targetDirectory: "/ok", projectKey: false } }, "type"],
+    [{ row: { targetDirectory: "/ok", projectKey: "" } }, "empty"],
+    [{ row: { sessionID: "ses_1", projectKey: "/home/proj" } }, "missing"],
   ]
   for (const [arg, reason] of invalid) {
     assert.deepEqual(extractDirectoryActionArgument(arg), { kind: "invalid", reason })

@@ -1,7 +1,7 @@
 # opencode-wsl-vscode-sidebar 实施计划
 
-- 状态：v0.1.0 已实现（AC-12 待真实 Windows 手工验收；原方案经 11 份独立方案 + 5 份交叉审阅收敛）；v0.2.0 路径分类与悬停快捷动作已实现（AC-27 至 AC-34 自动化通过，AC-35 待真实 Windows 手工验收）
-- 日期：2026-12-25
+- 状态：v0.1.0 与 v0.2.0（路径分类与悬停快捷动作）已实现（AC-12 与 AC-35 待真实 Windows 手工验收；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
+- 日期：2026-12-27
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
 - 目标环境：Windows 侧 VS Code（本地 UI 扩展宿主）+ WSL 内的 OpenCode 2.6.7
@@ -284,6 +284,7 @@ terminal.show();
 
 - `opencodeProjects.openSession`（内部命令，树节点调用；不出现在命令面板也可）
 - `opencodeProjects.openSessionPicker`：全局 QuickPick，列出所有已加载会话（可搜索，显示项目/时间/运行状态），选择后启动终端；作为 TUI 插件 `Ctrl+O` / `open.menu` 在 VS Code 里的轻量等价物。
+- `opencodeProjects.openMoreSessions`（内部命令，`… N more` 行调用）
 - `opencodeProjects.refresh`
 - `opencodeProjects.retry`
 - `opencodeProjects.toggleShowAll`
@@ -501,6 +502,6 @@ opencode-wsl-vscode-sidebar/
 
 - 规格：新增 `docs/specs/target-path-actions.md`（AC-27 至 AC-35 冻结文本，初始 `draft`；实现后 `active` 并勾选 AC-27 至 AC-34；AC-35 保持手工未勾选）；修订旧规格 AC-11 与边界/接口/变更记录；更新 README（中文/英文）与 PLAN。
 - 范围：路径分类（`src/core/paths.ts`）、目录动作决策与 pending（`src/core/directory-actions.ts`）、VS Code 薄适配（`src/vscode/directory-targets.ts`）、presenter `targetDirectory`/`contextValue`、tree `contextValue`、commands 两个打开动作、extension pending 消费、`package.json`/`package-lock.json` 版本 `0.2.0` 与菜单。
-- 测试：新增 `test/core/paths.test.ts`、`test/core/directory-actions.test.ts`、`test/core/manifest.test.ts`，并在 `test/core/presenter.test.ts` 补充行字段断言；既有 164 个测试保持通过，总计 200 个测试通过、0 失败。
-- 验证：`npm run check` 通过；`python3 "$HOME/.config/opencode/skills/doc-tdd/scripts/check.py" --git --language` 输出 2 spec(s), 0 error(s), 0 warning(s)；`npm run bundle` 生成 `dist/extension.js`（129.4kb）；`npm run package` 生成 `release/opencode-wsl-vscode-sidebar.vsix`（8 个条目，44.09 KB），VSIX 仅含清单、README、LICENSE、`dist/extension.js` 与 `media/opencode.svg`，不含 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap 或 `node_modules/`。
+- 测试：新增 `test/core/paths.test.ts`、`test/core/directory-actions.test.ts`、`test/core/manifest.test.ts`，并在 `test/core/presenter.test.ts` 补充行字段断言；既有 164 个测试保持通过。合并 B 基线并完成评审修复后总计 206 个测试通过、0 失败；评审修复补充严格发行版名/authority/`~` 参数校验、核心 `decodeWslListOutput`/`parseWslDistroList`（UTF-16LE BOM/无 BOM/UTF-8 回退、本地化表头、空格/Unicode 名称）表驱动测试、pending 消费 trust/virtual guard 与失败 warning、guard 端口异常 fail-closed、`ports.now()` 异常保护、Remote-WSL 前置检查、多默认发行版不可用与参数提取空值拒绝测试。
+- 验证：`npm run check` 通过；`python3 "$HOME/.config/opencode/skills/doc-tdd/scripts/check.py" --git --language` 输出 2 spec(s), 0 error(s), 0 warning(s)；`npm run bundle` 生成 `dist/extension.js`；`npm run package` 生成 `release/opencode-wsl-vscode-sidebar.vsix`（8 个条目），VSIX 仅含清单、README、LICENSE、`dist/extension.js` 与 `media/opencode.svg`，不含 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap 或 `node_modules/`。
 - 待验：AC-35 需真实 Windows VS Code + Remote-WSL 手工验收；不实现双树、置顶、终端检测与自动恢复（分别留待 v0.3.0、v0.4.0、v0.5.0）。

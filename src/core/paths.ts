@@ -42,25 +42,48 @@ const ZERO_WIDTH_CHARS = /[\u200b-\u200d\u2060\ufeff]/
 export const TILDE_EXPAND_SCRIPT =
   'case "$1" in "~") printf "%s\\n" "$HOME" ;; "~/"*) printf "%s\\n" "$HOME/${1#~/}" ;; *) exit 2 ;; esac'
 
+/** Whitespace inside a name and URI/drive delimiters are invalid in authority/args. */
+const DISTRO_FORBIDDEN_CHARS = /[\s\/\\@?#:]/
+
+/**
+ * Validate and normalize a WSL distribution name for `-d` arguments and
+ * `wsl+<distro>` remote authorities. Returns undefined for empty, non-string,
+ * unsafe, or whitespace/delimiter-containing names.
+ */
+export function normalizeDistroName(distro: unknown): string | undefined {
+  if (typeof distro !== "string") return undefined
+  if (hasUnsafeChars(distro)) return undefined
+  const trimmed = distro.trim()
+  if (trimmed.length === 0) return undefined
+  if (DISTRO_FORBIDDEN_CHARS.test(trimmed)) return undefined
+  if (trimmed === "." || trimmed === "..") return undefined
+  return trimmed
+}
+
 /**
  * Static expansion of `~` or `~/...` inside a WSL distribution.
  * The path is passed as `$1` after the script; no path text is embedded in
  * the script itself. Only `~` and `~/...` paths are accepted.
  */
-export function buildTildeExpandArgs(path: string, distro?: string): string[] {
+export function buildTildeExpandArgs(path: unknown, distro?: unknown): string[] {
   if (typeof path !== "string" || !(path === "~" || path.startsWith("~/"))) {
     throw new Error("Tilde expansion only accepts ~ or ~/ paths")
   }
-  if (hasUnsafeChars(path)) {
-    throw new Error("Tilde path contains unsafe characters")
+  if (hasUnsafeChars(path) || hasDotDotSegment(path)) {
+    throw new Error("Tilde path contains unsafe or dot-dot segments")
   }
   const args: string[] = []
-  if (typeof distro === "string") {
-    if (hasUnsafeChars(distro)) {
+  if (distro !== undefined && distro !== null) {
+    if (typeof distro !== "string") {
       throw new Error("Invalid WSL distribution name")
     }
-    const trimmed = distro.trim()
-    if (trimmed.length > 0) args.push("-d", trimmed)
+    if (distro.trim().length > 0) {
+      const normalized = normalizeDistroName(distro)
+      if (normalized === undefined) {
+        throw new Error("Invalid WSL distribution name")
+      }
+      args.push("-d", normalized)
+    }
   }
   args.push("--exec", "sh", "-c", TILDE_EXPAND_SCRIPT, "_", path)
   return args
@@ -108,11 +131,8 @@ export function parseTildeExpandOutput(stdout: unknown): string | undefined {
  * Returns `undefined` for empty, non-string, or unsafe names.
  */
 export function remoteAuthorityForDistro(distro: unknown): string | undefined {
-  if (typeof distro !== "string") return undefined
-  if (hasUnsafeChars(distro)) return undefined
-  const trimmed = distro.trim()
-  if (trimmed.length === 0) return undefined
-  return `wsl+${trimmed}`
+  const name = normalizeDistroName(distro)
+  return name === undefined ? undefined : `wsl+${name}`
 }
 
 /** Build the VS Code remote URI parts for a WSL distro and absolute path. */

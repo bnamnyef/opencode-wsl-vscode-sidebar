@@ -123,17 +123,6 @@ export function activate(context: vscode.ExtensionContext): void {
     const pendingPorts = {
       currentRemoteFolders: () => directoryTargets.currentRemoteFolders(),
       openRemoteTerminal: async (target: { authority: string; path: string }) => {
-        const blocked = !directoryTargets.isTrusted()
-          ? "untrusted"
-          : directoryTargets.isVirtualWorkspace()
-            ? "virtual-workspace"
-            : undefined
-        if (blocked !== undefined) {
-          directoryTargets.warn(
-            `OpenCode: pending directory open blocked (${blocked}).`,
-          )
-          throw new Error("blocked")
-        }
         await directoryTargets.createTerminal({
           cwd: {
             scheme: "vscode-remote",
@@ -145,6 +134,9 @@ export function activate(context: vscode.ExtensionContext): void {
       },
       clearPending: () => directoryTargets.clearPending(),
       now: () => directoryTargets.now(),
+      isTrusted: () => directoryTargets.isTrusted(),
+      isVirtualWorkspace: () => directoryTargets.isVirtualWorkspace(),
+      warn: (message: string) => directoryTargets.warn(message),
     }
     fireAndForget(
       consumePendingDirectoryOpen(raw, pendingPorts).then(() => undefined),

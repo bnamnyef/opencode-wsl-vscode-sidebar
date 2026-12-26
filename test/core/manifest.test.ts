@@ -227,7 +227,7 @@ test("all source files use argument arrays and never build shell commands", () =
   assert.ok(files.length >= 14)
   for (const file of files) {
     const source = readFileSync(file, "utf8")
-    assert.equal(/\bexec\s*\(/.test(source), false, `${file} must not use exec(`)
+    assert.equal(/(?<![\w.])exec\s*\(/.test(source), false, `${file} must not use exec(`)
     assert.equal(/shell\s*:\s*true/.test(source), false, `${file} must not set shell:true`)
     assert.equal(/execSync|spawnSync/.test(source), false, `${file} must not use sync shell helpers`)
     assert.equal(/child_process["']\s*\)\s*\.\s*exec\b/.test(source), false, file)

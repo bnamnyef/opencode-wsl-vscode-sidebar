@@ -4,7 +4,7 @@
  * All decisions live in core/directory-actions.ts; this module only maps typed
  * port calls to VS Code APIs: Uri.file/Uri.from, window.createTerminal+show,
  * the vscode.openFolder command, Remote-WSL extension lookup, read-only
- * wsl.exe --list --verbose with UTF-16LE/NUL decoding, static-script tilde
+ * wsl.exe --list --verbose with core decoding/parsing, static-script tilde
  * expansion via execFile argument arrays, globalState pending storage, and
  * safe warning messages. No shell command strings are built here.
  */
@@ -12,6 +12,7 @@ import { execFile } from "node:child_process"
 import * as vscode from "vscode"
 import {
   PENDING_DIRECTORY_OPEN_KEY,
+  parseWslDistroList,
   type CurrentRemoteFolder,
   type DirectoryActionPorts,
   type DirectoryUri,
@@ -32,8 +33,6 @@ const WSL_LIST_TIMEOUT_MS = 10_000
 const WSL_LIST_MAX_BUFFER = 1024 * 1024
 const TILDE_TIMEOUT_MS = 10_000
 const TILDE_MAX_BUFFER = 64 * 1024
-
-const UNSAFE_DISPLAY_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
 
 export type DirectoryTargetPortOptions = {
   globalState: Pick<vscode.Memento, "get" | "update">
@@ -181,51 +180,6 @@ function runExecFileText(
       reject(new Error("Could not run WSL command"))
     }
   })
-}
-
-/** Decode UTF-16LE output (with optional BOM) and drop NUL padding. */
-export function decodeWslListOutput(raw: Buffer | string): string {
-  if (typeof raw === "string") return raw.replace(/\u0000/g, "")
-  let buffer = raw
-  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
-    buffer = buffer.subarray(2)
-  }
-  return buffer.toString("utf16le").replace(/\u0000/g, "")
-}
-
-/** Parse `wsl.exe --list --verbose` rows into names and the default `*` flag. */
-export function parseWslDistroList(raw: Buffer | string): WslDistroEntry[] {
-  const text = decodeWslListOutput(raw)
-  const entries: WslDistroEntry[] = []
-  const seen = new Set<string>()
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]
-    if (index === 0) continue
-    const isDefault = line.startsWith("*")
-    const body = isDefault ? line.slice(1).trim() : line
-    if (body.length === 0) continue
-
-    const columns = body.split(/\s{2,}/)
-    let name: string
-    if (columns.length >= 2) {
-      name = columns[0].trim()
-    } else {
-      const tokens = body.split(/\s+/)
-      if (tokens.length >= 3) name = tokens.slice(0, -2).join(" ")
-      else name = tokens[0] ?? ""
-    }
-    name = name.trim()
-    if (name.length === 0) continue
-    if (UNSAFE_DISPLAY_CHARS.test(name)) continue
-    if (seen.has(name)) continue
-    seen.add(name)
-    entries.push({ name, isDefault })
-  }
-  return entries
 }
 
 /**

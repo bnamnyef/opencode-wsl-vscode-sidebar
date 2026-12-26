@@ -3,7 +3,7 @@ id: opencode-wsl-vscode-sidebar
 title: OpenCode WSL Sidebar 扩展
 status: active
 created: 2026-12-25
-updated: 2026-12-26
+updated: 2026-12-27
 owner: lobmag
 ---
 
@@ -78,7 +78,7 @@ owner: lobmag
 
 - 核心层（`src/core/*`）与运行层（`api/wsl/launch/coordinator`）共 164 个测试通过；`npm run typecheck` 通过；`npm run bundle` 生成 `dist/extension.js`；`npm run package` 生成 `release/opencode-wsl-vscode-sidebar.vsix`（仅含清单、README、LICENSE、`dist/extension.js`、`media/opencode.svg`）。
 - AC-1 至 AC-11 已由自动化测试、架构测试、bundle/VSIX 检查或真实服务只读冒烟覆盖。
-- v0.2.0 路径分类与悬停快捷动作（`target-path-actions` AC-27 至 AC-35）已实现并通过自动化验证：全量 200 个测试通过（既有 164 + 新增路径/目录动作/清单与 presenter 断言 36），`npm run check`、`check.py --git --language`（0 error / 0 warning）、`npm run bundle`（单个 `dist/extension.js`）与 `npm run package`（VSIX 8 个条目，不含 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap、`node_modules/`）通过；清单保留视图 ID、既有 6 命令、2 设置、`extensionKind: ["ui"]`、`untrustedWorkspaces.supported=false`、`virtualWorkspaces=false`，新增 2 个打开动作命令与 `view/item/context` inline/右键菜单；AC-35 保持真实 Windows 手工待验，旧 AC-12 仍待手工验收。
+- v0.2.0 路径分类与悬停快捷动作（`target-path-actions` AC-27 至 AC-35）已合并到 `main`（B 基线 `11098ac`，汇总者合并后吸收 A 强项并完成评审修复）：全量 206 个测试通过（既有 164 + 新增路径/目录动作/清单与 presenter 断言及评审修复用例 42），`npm run check`、`check.py --git --language`（0 error / 0 warning）、`npm run bundle`（单个 `dist/extension.js`）与 `npm run package`（VSIX 8 个条目，不含 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap、`node_modules/`）通过；清单保留视图 ID、既有 6 命令、2 设置、`extensionKind: ["ui"]`、`untrustedWorkspaces.supported=false`、`virtualWorkspaces=false`，新增 2 个打开动作命令与 `view/item/context` inline/右键菜单；AC-35 保持真实 Windows 手工待验，旧 AC-12 仍待手工验收。
 - 验收记录（AC-12）：VSIX 在更名前已通过 Windows `code.cmd --install-extension` 安装为 `lobmag.opencode-projects@0.1.0`；真实 Windows VS Code 窗口中的重载、点击会话、当前项目自动展开、运行状态刷新和远程窗口本地终端仍需手工验收，验收通过后再勾选 AC-12 并将状态改为 done。
 - S1 已用一次性测试会话验证通过（两个 TUI 同时接入同一会话、提示互相同步、关闭其中一个不影响另一个、服务 PID 不变，测试会话已删除）。
 - 参考审阅采纳项：BiDi/不可见字符清洗、id/标题上限、离线不信 running、项目展开幂等、分页短页/空页终止与 cursor-only 续页、`service.json` 与 `/api/info` 的版本/pid 校验、`discover(true)` 取代旧 in-flight、SSE 以 `server.connected` 确认订阅、预检 offline 触发重新发现、`opencode` 可执行性验证、受信任工作区检查、dispose 清空凭据。
@@ -91,3 +91,4 @@ owner: lobmag
 - 2026-12-26 恢复 Git 跟踪并按 doc-tdd 约定同步文档与规格格式
 - 2026-12-26 v0.2.0 补充 AC-11 路径分类/目录动作/新增命令与行菜单要求，同步边界、接口与持久化记录；非目标与 AC-2/AC-3 保持不变
 - 2026-12-26 v0.2.0 实现并通过 200 个测试、doc-tdd 检查、bundle 与 VSIX 打包；AC-27 至 AC-34 自动化通过，AC-35 待真实 Windows 手工验收
+- 2026-12-27 合并 v0.2.0 并完成评审修复（严格发行版/authority 校验、核心 WSL 列表解码解析与测试、pending 消费 guard/失败提示、Remote-WSL 前置检查、AC-27 排版规范化）；206 个测试通过，AC-35 保持手工待验

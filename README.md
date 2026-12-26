@@ -15,7 +15,7 @@
 - **悬停/右键快捷动作**：项目行与会话行在悬停与右键菜单中提供“在当前窗口终端中打开”（`Open Target in Current Window Terminal`）与“在新窗口中连接”（`Connect Target in New Window`），不改变项目行点击展开/折叠、会话行点击打开会话终端的主行为。
   - **Windows 路径语义**：`/mnt/<单个 ASCII 字母>` 映射为对应盘符（如 `/mnt/c` → `C:\`），原生 `X:\...` 与 `X:/...` 规范为盘符大写的 `X:\...`；空格、Unicode 与 `%?#` 按原文经 URI 传递。当前窗口动作只创建本地终端（`cwd` 为本地路径），新窗口动作只打开本地文件夹，不触发 Remote-WSL。
   - **WSL 路径语义**：`/home/...`、`/`、`~`、`~/...`、`/mnt/wsl*`、`/mnt/cc`、`/mnt/foo` 归 WSL；目标发行版优先取 `opencodeProjects.distro`，否则从只读 `wsl.exe --list --verbose` 取默认 `*` 或唯一发行版。当前窗口已连接同一发行版时直接在该发行版创建终端；未连接或连接其他发行版时调用 `openFolder(..., { forceReuseWindow: true })` 连接，并在 30 秒内以同一 authority 与精确路径激活时打开远端终端；新窗口动作调用 `openFolder(..., { forceNewWindow: true })`。`~` 与 `~/...` 在目标发行版内展开，展开失败不打开任何目录。
-  - **失败与限制**：Remote-WSL 扩展（`ms-vscode-remote.remote-wsl`）未安装、目标发行版不存在或无法解析、`~` 展开失败、`vscode.openFolder` 失败时给出包含失败类别的提示，不静默打开错误目录；Windows 目标不受 Remote-WSL 缺失影响。
+  - **失败与限制**：Remote-WSL 扩展（`ms-vscode-remote.remote-wsl`）未安装、目标发行版不存在或无法解析、`~` 展开失败、`vscode.openFolder` 失败时给出包含失败类别的提示，不静默打开错误目录；Windows 目标不受 Remote-WSL 缺失影响。目标发行版名称含空白或 URI 分隔字符时按无效配置拒绝（`distro-unavailable`）；pending 记录在不受信任/虚拟工作区被阻止或远端终端打开失败时提示并清除且不打开。
   - **动作边界**：动作只打开目录，不启动会话、不写 `lastSessionID`、不改变展开或 `showAll` 状态；空路径、相对路径、任意 `..` 路径段、`~user`、UNC、盘符相对路径与含控制字符/BiDi/零宽字符的路径被拒绝并提示。
   - **工作区守卫**：不受信任工作区与虚拟工作区（`untitled`、`vscode-vfs`、`memfs` 等非 `file`/`vscode-remote` scheme）在运行期阻止打开动作并提示；Remote-WSL 的 `vscode-remote` 窗口不判为虚拟。
 
