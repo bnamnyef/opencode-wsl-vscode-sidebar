@@ -1,0 +1,236 @@
+// @spec:target-path-actions @ac:AC-33 @ac:AC-34
+// @spec:opencode-wsl-vscode-sidebar @ac:AC-11
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const root = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..")
+const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+  version: string
+  extensionKind: string[]
+  capabilities: {
+    untrustedWorkspaces?: { supported?: boolean }
+    virtualWorkspaces?: boolean
+  }
+  contributes: {
+    views: Record<string, Array<{ id: string; type?: string }>>
+    commands: Array<{ command: string; title: string; category?: string; icon?: string }>
+    menus: Record<string, Array<{ command: string; when?: string; group?: string }>>
+    configuration: {
+      properties: Record<string, unknown>
+    }
+  }
+}
+const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")) as {
+  version: string
+  packages?: Record<string, { version?: string }>
+}
+
+const OLD_COMMANDS = [
+  "opencodeProjects.openSession",
+  "opencodeProjects.openSessionPicker",
+  "opencodeProjects.openMoreSessions",
+  "opencodeProjects.refresh",
+  "opencodeProjects.retry",
+  "opencodeProjects.toggleShowAll",
+]
+const NEW_COMMANDS = [
+  "opencodeProjects.openTargetCurrentWindow",
+  "opencodeProjects.openTargetNewWindow",
+]
+const CONTEXT_WHEN =
+  "view == opencodeProjects.projects && viewItem =~ /^opencode\\.(project|session)(\\.pinned)?$/"
+
+function readSource(relativePath: string): string {
+  return readFileSync(join(root, relativePath), "utf8")
+}
+
+function listSourceFiles(dir: string): string[] {
+  const result: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) result.push(...listSourceFiles(full))
+    else if (entry.isFile() && entry.name.endsWith(".ts")) result.push(full)
+  }
+  return result.sort()
+}
+
+test("manifest version is 0.2.0 in package.json and package-lock.json", () => {
+  assert.equal(pkg.version, "0.2.0")
+  assert.equal(lock.version, "0.2.0")
+  assert.equal(lock.packages?.[""]?.version, "0.2.0")
+})
+
+test("manifest keeps view, old commands, settings, capabilities, and adds exactly the two open target commands", () => {
+  assert.deepEqual(pkg.extensionKind, ["ui"])
+  assert.equal(pkg.capabilities.untrustedWorkspaces?.supported, false)
+  assert.equal(pkg.capabilities.virtualWorkspaces, false)
+
+  const viewIds = Object.values(pkg.contributes.views).flatMap((views) =>
+    views.map((view) => view.id),
+  )
+  assert.equal(viewIds.includes("opencodeProjects.projects"), true)
+
+  const commandIds = pkg.contributes.commands.map((command) => command.command)
+  for (const id of OLD_COMMANDS) assert.equal(commandIds.includes(id), true, id)
+  for (const id of NEW_COMMANDS) assert.equal(commandIds.includes(id), true, id)
+  assert.deepEqual(
+    [...commandIds].sort(),
+    [...OLD_COMMANDS, ...NEW_COMMANDS].sort(),
+  )
+  for (const id of commandIds) {
+    assert.equal(/pin|stale|recover/i.test(id), false, `unexpected later-version command ${id}`)
+  }
+
+  const current = pkg.contributes.commands.find(
+    (command) => command.command === "opencodeProjects.openTargetCurrentWindow",
+  )
+  assert.equal(current?.category, "OpenCode")
+  assert.equal(current?.icon, "$(terminal)")
+  assert.equal(typeof current?.title, "string")
+  const next = pkg.contributes.commands.find(
+    (command) => command.command === "opencodeProjects.openTargetNewWindow",
+  )
+  assert.equal(next?.category, "OpenCode")
+  assert.equal(next?.icon, "$(link-external)")
+  assert.equal(typeof next?.title, "string")
+
+  assert.deepEqual(
+    Object.keys(pkg.contributes.configuration.properties).sort(),
+    ["opencodeProjects.distro", "opencodeProjects.opencodePath"],
+  )
+})
+
+test("manifest hides new commands from the palette and wires inline and context menus for the frozen contextValue regex", () => {
+  const palette = pkg.contributes.menus.commandPalette ?? []
+  for (const id of NEW_COMMANDS) {
+    const entry = palette.find((item) => item.command === id && item.when === "false")
+    assert.ok(entry, `expected ${id} hidden from command palette`)
+  }
+
+  const itemContext = pkg.contributes.menus["view/item/context"] ?? []
+  const regexMatch = /viewItem =~ \/(.+?)\/$/.exec(CONTEXT_WHEN)
+  assert.ok(regexMatch)
+  const regex = new RegExp(regexMatch[1])
+  for (const contextValue of [
+    "opencode.project",
+    "opencode.project.pinned",
+    "opencode.session",
+    "opencode.session.pinned",
+  ]) {
+    assert.equal(regex.test(contextValue), true, contextValue)
+  }
+  for (const contextValue of [
+    "opencode.stalePin",
+    "opencode.section",
+    "opencode.project.pinned.extra",
+    "opencode.projects",
+    "OpenCodeProject",
+  ]) {
+    assert.equal(regex.test(contextValue), false, contextValue)
+  }
+
+  for (const id of NEW_COMMANDS) {
+    const entries = itemContext.filter((item) => item.command === id)
+    assert.equal(entries.length, 2, `${id} expected inline and context entries`)
+    const inline = entries.find((entry) => entry.group?.startsWith("inline"))
+    const contextMenu = entries.find((entry) => !entry.group?.startsWith("inline"))
+    assert.ok(inline, `${id} missing inline menu entry`)
+    assert.ok(contextMenu, `${id} missing right-click menu entry`)
+    assert.equal(inline.when, CONTEXT_WHEN)
+    assert.equal(contextMenu.when, CONTEXT_WHEN)
+    assert.match(inline.group ?? "", /^inline@\d+$/)
+    assert.match(contextMenu.group ?? "", /^1_open@\d+$/)
+  }
+  assert.equal(
+    itemContext.filter((item) => item.command === "opencodeProjects.openTargetCurrentWindow").map((item) => item.group).includes("inline@1"),
+    true,
+  )
+  assert.equal(
+    itemContext.filter((item) => item.command === "opencodeProjects.openTargetNewWindow").map((item) => item.group).includes("inline@2"),
+    true,
+  )
+})
+
+test("required core and adapter modules exist and tree exposes contextValue without changing primary clicks", () => {
+  for (const relativePath of [
+    "src/core/paths.ts",
+    "src/core/directory-actions.ts",
+    "src/vscode/directory-targets.ts",
+    "test/core/paths.test.ts",
+    "test/core/directory-actions.test.ts",
+    "test/core/manifest.test.ts",
+  ]) {
+    assert.equal(existsSync(join(root, relativePath)), true, relativePath)
+  }
+
+  const treeSource = readSource("src/vscode/tree.ts")
+  assert.match(treeSource, /item\.contextValue\s*=\s*row\.contextValue/)
+  assert.match(treeSource, /if \(row\.kind !== "project"\)/)
+  assert.match(treeSource, /"opencodeProjects\.openSession"/)
+  assert.equal(treeSource.includes("contextValue = \"opencode.project.pinned\""), false)
+})
+
+test("commands wire open target actions through core extraction and never call session launch or recordOpened", () => {
+  const commandsSource = readSource("src/vscode/commands.ts")
+  for (const id of NEW_COMMANDS) assert.equal(commandsSource.includes(id), true, id)
+  assert.match(commandsSource, /openDirectoryTarget\(/)
+  assert.match(commandsSource, /extractDirectoryActionArgument\(/)
+
+  const start = commandsSource.indexOf("async function openTargetCommand")
+  const end = commandsSource.indexOf("const registrations", start)
+  assert.ok(start >= 0, "expected openTargetCommand handler")
+  assert.ok(end > start, "expected registrations after openTargetCommand")
+  const block = commandsSource.slice(start, end)
+  for (const forbidden of [
+    "launchSession",
+    "sessionExists",
+    "recordOpened",
+    "LAST_SESSION_KEY",
+    "lastSessionID",
+    "host.coordinator",
+  ]) {
+    assert.equal(block.includes(forbidden), false, `openTargetCommand must not reference ${forbidden}`)
+  }
+})
+
+test("adapter is a thin VS Code port layer with Uri, terminal, openFolder, Remote-WSL, read-only distro list, tilde, and pending", () => {
+  const adapterSource = readSource("src/vscode/directory-targets.ts")
+  for (const expected of [
+    "Uri.file",
+    "Uri.from",
+    "createTerminal",
+    ".show()",
+    "vscode.openFolder",
+    "ms-vscode-remote.remote-wsl",
+    "--list",
+    "--verbose",
+    "buildTildeExpandArgs",
+    "parseTildeExpandOutput",
+    "PENDING_DIRECTORY_OPEN_KEY",
+    "execFile",
+    "globalState",
+  ]) {
+    assert.equal(adapterSource.includes(expected), true, `adapter missing ${expected}`)
+  }
+  assert.equal(/-d|--exec/.test(adapterSource), false, "distro listing adapter must not run -d/--exec")
+
+  const extensionSource = readSource("src/vscode/extension.ts")
+  assert.match(extensionSource, /consumePendingDirectoryOpen/)
+  assert.match(extensionSource, /directoryTargets/)
+})
+
+test("all source files use argument arrays and never build shell commands", () => {
+  const files = listSourceFiles(join(root, "src"))
+  assert.ok(files.length >= 14)
+  for (const file of files) {
+    const source = readFileSync(file, "utf8")
+    assert.equal(/\bexec\s*\(/.test(source), false, `${file} must not use exec(`)
+    assert.equal(/shell\s*:\s*true/.test(source), false, `${file} must not set shell:true`)
+    assert.equal(/execSync|spawnSync/.test(source), false, `${file} must not use sync shell helpers`)
+    assert.equal(/child_process["']\s*\)\s*\.\s*exec\b/.test(source), false, file)
+  }
+  assert.equal(readSource("src/core/paths.ts").includes("child_process"), false)
+})

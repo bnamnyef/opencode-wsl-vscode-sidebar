@@ -6,7 +6,12 @@ import * as vscode from "vscode"
 import * as api from "../core/api.ts"
 import { createCoordinator } from "../core/coordinator.ts"
 import { createDiscovery } from "../core/wsl.ts"
+import {
+  consumePendingDirectoryOpen,
+  DIRECTORY_TERMINAL_NAME,
+} from "../core/directory-actions.ts"
 import { registerCommands } from "./commands.ts"
+import { createDirectoryTargetPorts } from "./directory-targets.ts"
 import { createTerminalLauncher } from "./terminal.ts"
 import { ProjectsTreeController } from "./tree.ts"
 
@@ -42,6 +47,10 @@ export function activate(context: vscode.ExtensionContext): void {
   })
 
   const terminal = createTerminalLauncher()
+  const directoryTargets = createDirectoryTargetPorts({
+    globalState: context.globalState,
+    getConfiguredDistro: () => readStringSetting("distro"),
+  })
   const tree = new ProjectsTreeController({
     coordinator,
     globalState: context.globalState,
@@ -52,6 +61,7 @@ export function activate(context: vscode.ExtensionContext): void {
     tree,
     terminal,
     workspaceState: context.workspaceState,
+    directoryTargets,
   })
 
   // Subscribe before start so the initial discovering/loading/live transitions
@@ -102,6 +112,45 @@ export function activate(context: vscode.ExtensionContext): void {
   runtime = disposable
   activeRuntime = disposable
   context.subscriptions.push(disposable)
+
+  const consumePendingOnActivation = (): void => {
+    let raw: unknown
+    try {
+      raw = directoryTargets.readPending()
+    } catch {
+      return
+    }
+    const pendingPorts = {
+      currentRemoteFolders: () => directoryTargets.currentRemoteFolders(),
+      openRemoteTerminal: async (target: { authority: string; path: string }) => {
+        const blocked = !directoryTargets.isTrusted()
+          ? "untrusted"
+          : directoryTargets.isVirtualWorkspace()
+            ? "virtual-workspace"
+            : undefined
+        if (blocked !== undefined) {
+          directoryTargets.warn(
+            `OpenCode: pending directory open blocked (${blocked}).`,
+          )
+          throw new Error("blocked")
+        }
+        await directoryTargets.createTerminal({
+          cwd: {
+            scheme: "vscode-remote",
+            authority: target.authority,
+            path: target.path,
+          },
+          name: DIRECTORY_TERMINAL_NAME,
+        })
+      },
+      clearPending: () => directoryTargets.clearPending(),
+      now: () => directoryTargets.now(),
+    }
+    fireAndForget(
+      consumePendingDirectoryOpen(raw, pendingPorts).then(() => undefined),
+    )
+  }
+  consumePendingOnActivation()
 
   fireAndForget(coordinator.start())
 }

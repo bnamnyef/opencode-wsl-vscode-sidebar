@@ -48,6 +48,7 @@ import {
   type TransientExpansion,
 } from "./prefs.ts"
 import type { Snapshot } from "./contract.ts"
+import { resolveDirectoryTarget } from "./directory-actions.ts"
 
 export type ViewStatus = "discovering" | "loading" | "live" | "degraded" | "error"
 
@@ -82,6 +83,8 @@ type BaseTreeRow = {
 export type ProjectTreeRow = BaseTreeRow & {
   kind: "project"
   projectKey: string
+  targetDirectory: string
+  contextValue: "opencode.project"
   current: boolean
   expanded: boolean
   children: TreeRow[]
@@ -92,6 +95,8 @@ export type SessionTreeRow = BaseTreeRow & {
   sessionID: string
   projectKey: string
   running: boolean
+  targetDirectory: string
+  contextValue: "opencode.session"
 }
 
 export type MoreTreeRow = BaseTreeRow & {
@@ -316,6 +321,9 @@ export function buildTreeView(input: TreeViewInput): TreeView {
     limits,
   })
 
+  const sessionByID = new Map<string, SessionLike>()
+  for (const session of snapshot.sessions) sessionByID.set(session.id, session)
+
   const offline = input.status === "degraded" || input.status === "error"
   const reason = errorReason(input)
 
@@ -334,6 +342,13 @@ export function buildTreeView(input: TreeViewInput): TreeView {
       if (expanded) {
         for (const session of group.sessions) {
           const titles = sessionTitles(session.title)
+          const source = sessionByID.get(session.id)
+          const targetDirectory =
+            resolveDirectoryTarget({
+              kind: "session",
+              projectKey: group.key,
+              location: source?.location,
+            }) ?? group.key
           children.push({
             kind: "session",
             id: `session:${session.id}`,
@@ -345,6 +360,8 @@ export function buildTreeView(input: TreeViewInput): TreeView {
             icon: session.running ? "sessionRunning" : "sessionIdle",
             action: { type: "openSession", sessionID: session.id },
             running: session.running,
+            targetDirectory,
+            contextValue: "opencode.session",
           })
         }
 
@@ -366,6 +383,8 @@ export function buildTreeView(input: TreeViewInput): TreeView {
         kind: "project",
         id: `project:${group.key}`,
         projectKey: group.key,
+        targetDirectory: group.key,
+        contextValue: "opencode.project",
         label: projectName,
         description: timeAgo(group.updated, input.now),
         tooltip: cleanText(group.key),
