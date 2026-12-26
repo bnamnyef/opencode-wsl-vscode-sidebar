@@ -1,6 +1,6 @@
 # opencode-wsl-vscode-sidebar 实施计划
 
-- 状态：v0.1.0 已实现（AC-12 待真实 Windows 手工验收；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
+- 状态：v0.1.0 已实现（AC-12 待真实 Windows 手工验收；原方案经 11 份独立方案 + 5 份交叉审阅收敛）；v0.2.0 路径分类与悬停快捷动作规格已建立，实现进行中（AC-35 待真实 Windows 手工验收）
 - 日期：2026-12-25
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
@@ -58,6 +58,14 @@ Windows VS Code 侧栏
 - 多发行版聚合同一会话、远程服务器、SSH、隧道/中继。
 - 目录树搜索框、自定义快捷键、通知中心、状态栏。
 - Windows UI 自动化测试、CI、Marketplace 发布。
+
+### 2.3 v0.2.0 增量范围（路径分类与悬停快捷动作）
+
+- 实现项目行与会话行的悬停/右键快捷动作：在当前窗口终端中打开、在新窗口中连接；动作只打开目录，不启动会话、不写 `lastSessionID`、不改变展开与 `showAll`。
+- 实现路径分类器：`/mnt/<单个 ASCII 字母>` 与原生盘符路径映射为 Windows 路径；绝对 POSIX、`~`、`~/...`、`/mnt/wsl*`、`/mnt/cc`、`/mnt/foo` 归 WSL；空、全空白、相对、任意 `..` 段、`~user`、UNC、盘符相对、C0/C1/U+2028/U+2029/BiDi/零宽为 invalid。
+- 实现目录动作核心决策与 VS Code 薄适配：Windows 本地终端/本地文件夹；WSL 目标发行版只读解析、Remote-WSL 检测、`~` 目标发行版内静态脚本展开、已连接同发行版远端终端、未连接当前窗口 `openFolder(forceReuseWindow)` + `opencodeProjects.pendingDirectoryOpen`（30000 ms TTL）、新窗口 `openFolder(forceNewWindow)`。
+- 运行期检查工作区信任与虚拟工作区（`vscode-remote` 不判虚拟）；保留既有视图 ID、6 命令、2 设置与主点击行为。
+- 本版本不实现：双树（v0.3.0）、项目/会话置顶与最近 6（v0.3.0）、终端会话检测与高亮（v0.4.0）、启动失败自动恢复（v0.5.0）。
 
 ## 3. 已验证事实（OpenCode 2.6.7）
 
@@ -279,6 +287,7 @@ terminal.show();
 - `opencodeProjects.refresh`
 - `opencodeProjects.retry`
 - `opencodeProjects.toggleShowAll`
+- v0.2.0 新增 `opencodeProjects.openTargetCurrentWindow`（title `Open Target in Current Window Terminal`，icon `$(terminal)`）与 `opencodeProjects.openTargetNewWindow`（title `Connect Target in New Window`，icon `$(link-external)`）：不在命令面板显示；在 `view/item/context` 同时提供 inline 与右键条目，`when` 为 `view == opencodeProjects.projects && viewItem =~ /^opencode\.(project|session)(\.pinned)?$/`；项目行与会话行 `contextValue` 分别为 `opencode.project` 与 `opencode.session`；既有 6 命令 ID 保持。
 
 设置：
 
@@ -287,8 +296,9 @@ terminal.show();
 
 持久化：
 
-- `globalState`：`expanded`（canonical key 数组）、`showAll`。
-- `workspaceState`：`lastSessionID`（用于推导当前项目）。只由 `commands.ts` 的 `recordOpened` 适配器在终端成功创建并 `show()` 后写入；当前项目每次由 `model.ts` 从它 + 当前快照推导，不单独落盘。
+- `globalState`：`expanded`（canonical key 数组）、`showAll`（存于 `opencodeProjects.prefs`）。
+- `globalState`：`opencodeProjects.pendingDirectoryOpen`（v0.2.0）：单条 `{ version: 1, authority, path, createdAt }`，TTL 30000 ms，单条覆盖旧值；当前窗口未连接目标发行版时写入，激活且同 authority、路径精确匹配且未过期时消费并清除，过期/不匹配/失败/无效清除且不打开。
+- `workspaceState`：`lastSessionID`（用于推导当前项目）。只由 `commands.ts` 的 `recordOpened` 适配器在终端成功创建并 `show()` 后写入；当前项目每次由 `model.ts` 从它 + 当前快照推导，不单独落盘；悬停/右键目录动作不写该键。
 - 设置与 Memento 由 `extension.ts` 读取并注入；`src/core/*` 不直接接触 `vscode` 或 `Memento`。
 - 不读写 TUI 插件的 `lobmag.projects-sidebar.prefs`。
 - 服务密码只存在内存，绝不进设置/状态/日志。
@@ -318,13 +328,16 @@ opencode-wsl-vscode-sidebar/
 │   │   ├── api.ts           单次请求：Basic HTTP、游标翻页、会话预检、打开单条 SSE 连接（不重连）
 │   │   ├── wsl.ts           wsl.exe 执行、service.json/opencode 路径解析、/api/info 校验与缓存
 │   │   ├── launch.ts        纯启动规格 + 共享 openSession 用例（校验、去抖、预检、启动、记录）
+│   │   ├── paths.ts         v0.2.0：目标路径分类、虚拟工作区判定、~ 展开参数/输出、远程 URI
+│   │   ├── directory-actions.ts v0.2.0：目录动作决策端口、发行版解析、pending 记录纯函数
 │   │   └── coordinator.ts   唯一网络/连接/刷新定时器所有者：单飞、去抖、重连、看门狗、对账
 │   └── vscode/              唯一允许导入 vscode 的目录
-│       ├── extension.ts     组合根：读设置、构造并注入适配器、dispose
+│       ├── extension.ts     组合根：读设置、构造并注入适配器、消费 pending、dispose
 │       ├── commands.ts      命令注册/委托、消息提示、recordOpened 写入 workspaceState
-│       ├── tree.ts          TreeDataProvider/TreeView：渲染、展开回写、reveal、message、相对时间重绘
+│       ├── tree.ts          TreeDataProvider/TreeView：渲染、展开回写、reveal、message、contextValue、相对时间重绘
 │       ├── pickers.ts       项目内与全局 QuickPick 适配；只返回选择，不直接启动
-│       └── terminal.ts      openTerminal：createTerminal/show、本地 cwd、S1 备用复用表
+│       ├── terminal.ts      openTerminal：createTerminal/show、本地 cwd、S1 备用复用表
+│       └── directory-targets.ts v0.2.0：Uri/终端/openFolder/Remote-WSL/只读发行版/~/pending/警告薄适配
 ├── test/
 │   ├── architecture.test.ts 扫描 src/core，禁止 vscode 导入
 │   ├── core/
@@ -336,6 +349,9 @@ opencode-wsl-vscode-sidebar/
 │   │   ├── api.test.ts
 │   │   ├── wsl.test.ts
 │   │   ├── launch.test.ts
+│   │   ├── paths.test.ts    v0.2.0：AC-27 路径分类/虚拟工作区/~ 展开/远程 URI
+│   │   ├── directory-actions.test.ts v0.2.0：AC-28..AC-32、AC-34 与 pending
+│   │   ├── manifest.test.ts v0.2.0：AC-33/AC-34/旧 AC-11 清单与源码静态断言
 │   │   └── coordinator.test.ts
 │   └── support/
 │       ├── builders.ts      session/project/snapshot/prefs 构造器
@@ -480,3 +496,9 @@ opencode-wsl-vscode-sidebar/
 - 参考审阅（`_ref/` 10 个候选插件，3 个子代理各自全量审阅）采纳项：BiDi/不可见字符清洗、id/标题上限、离线不信 running、项目展开幂等、分页短页/空页终止与 cursor-only 续页、`service.json` 与 `/api/info` 的版本/pid 校验、`discover(true)` 取代旧 in-flight、SSE 以 `server.connected` 确认订阅、预检 offline 触发重新发现、`opencode` 可执行性验证、受信任工作区检查、dispose 清空凭据、补 `LICENSE`、`.vscodeignore` 排除 `_ref/**`、`.swarm/**`、`.worktrees/**`、`_history/**`、`docs/**`、`PLAN.md` 与 `QUESTIONS.md` 等。
 - 参考审阅未采纳项：乐观 running/事件 stamp、持久化离线快照、终端复用/回执、double-read 稳定性、lazy tooltip、`sendText` 字符串启动、按终端名复用、旧协议/全量 SSE、自起服务等；理由是与当前“原生树 + 点击新终端”的目标无关或会引入更大风险。
 - 参考实现未复制任何代码；`variants/` 已归档到 `.swarm/archive/variants-20261226.tar.gz`，保留为历史 swarm 记录，不进入仓库根或 VSIX。
+
+## 13. v0.2.0 实施与验证记录（进行中）
+
+- 规格：新增 `docs/specs/target-path-actions.md`（AC-27 至 AC-35 冻结文本，初始 `draft`，实现后 `active`，AC-35 保持手工未勾选）；修订旧规格 AC-11 与边界/接口/变更记录；更新 README（中文/英文）与 PLAN。
+- 范围：路径分类（`src/core/paths.ts`）、目录动作决策与 pending（`src/core/directory-actions.ts`）、VS Code 薄适配（`src/vscode/directory-targets.ts`）、presenter `targetDirectory`/`contextValue`、tree `contextValue`、commands 两个打开动作、extension pending 消费、`package.json`/`package-lock.json` 版本 `0.2.0` 与菜单。
+- 验证记录将在自动化测试与打包完成后补入；AC-35 仍需真实 Windows + Remote-WSL 手工验收。

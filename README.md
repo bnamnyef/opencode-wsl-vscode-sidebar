@@ -12,6 +12,12 @@
 - **当前项目**：本窗口最后一次从侧栏启动的会话所在项目会置顶并自动展开；用户手动折叠后保持折叠，直到当前项目变化。
 - **运行状态**：来自 `/api/session/active` 与事件流（SSE）的实时对账；服务离线时保留旧快照并显示可重试的离线状态。
 - **其他入口**：`Show all N projects` / `Show recent 6` 切换项目范围，`Refresh Sessions` 手动刷新，`Retry Connection` 重试连接。
+- **悬停/右键快捷动作**：项目行与会话行在悬停与右键菜单中提供“在当前窗口终端中打开”（`Open Target in Current Window Terminal`）与“在新窗口中连接”（`Connect Target in New Window`），不改变项目行点击展开/折叠、会话行点击打开会话终端的主行为。
+  - **Windows 路径语义**：`/mnt/<单个 ASCII 字母>` 映射为对应盘符（如 `/mnt/c` → `C:\`），原生 `X:\...` 与 `X:/...` 规范为盘符大写的 `X:\...`；空格、Unicode 与 `%?#` 按原文经 URI 传递。当前窗口动作只创建本地终端（`cwd` 为本地路径），新窗口动作只打开本地文件夹，不触发 Remote-WSL。
+  - **WSL 路径语义**：`/home/...`、`/`、`~`、`~/...`、`/mnt/wsl*`、`/mnt/cc`、`/mnt/foo` 归 WSL；目标发行版优先取 `opencodeProjects.distro`，否则从只读 `wsl.exe --list --verbose` 取默认 `*` 或唯一发行版。当前窗口已连接同一发行版时直接在该发行版创建终端；未连接或连接其他发行版时调用 `openFolder(..., { forceReuseWindow: true })` 连接，并在 30 秒内以同一 authority 与精确路径激活时打开远端终端；新窗口动作调用 `openFolder(..., { forceNewWindow: true })`。`~` 与 `~/...` 在目标发行版内展开，展开失败不打开任何目录。
+  - **失败与限制**：Remote-WSL 扩展（`ms-vscode-remote.remote-wsl`）未安装、目标发行版不存在或无法解析、`~` 展开失败、`vscode.openFolder` 失败时给出包含失败类别的提示，不静默打开错误目录；Windows 目标不受 Remote-WSL 缺失影响。
+  - **动作边界**：动作只打开目录，不启动会话、不写 `lastSessionID`、不改变展开或 `showAll` 状态；空路径、相对路径、任意 `..` 路径段、`~user`、UNC、盘符相对路径与含控制字符/BiDi/零宽字符的路径被拒绝并提示。
+  - **工作区守卫**：不受信任工作区与虚拟工作区（`untitled`、`vscode-vfs`、`memfs` 等非 `file`/`vscode-remote` scheme）在运行期阻止打开动作并提示；Remote-WSL 的 `vscode-remote` 窗口不判为虚拟。
 
 ## 环境要求
 
@@ -19,6 +25,7 @@
 - WSL 内已安装 OpenCode 2.x 并运行后台服务（`~/.local/state/opencode/service.json` 提供地址与密码）。
 - 可通过 `wsl.exe` 读取服务信息并从 Windows 访问其回环地址（如 `networkingMode=mirrored`）。
 - 当前窗口必须是 VS Code **受信任工作区**（扩展不支持不受信任或虚拟工作区）。
+- WSL 目标的悬停/右键打开动作需要安装 Remote-WSL 扩展 `ms-vscode-remote.remote-wsl`；Windows 目标动作不需要 Remote-WSL。
 - 本扩展仅通过 VSIX 分发，不发布到 Marketplace。
 
 ## 快速开始
@@ -56,7 +63,7 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 ## 文档
 
 - [PLAN.md][plan]：设计决策、实施计划与验收标准。
-- [规格与验收标准][spec]：当前规格、AC 与验收记录。
+- [规格与验收标准][spec]：当前规格、AC 与验收记录；路径分类与悬停快捷动作见 [target-path-actions 规格][target-spec]。
 - [开发约定][doc-tdd]：doc-tdd 流程、测试命令与提交规范。
 
 ## 许可证
@@ -81,5 +88,6 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 [en]: README.en.md
 [plan]: PLAN.md
 [spec]: docs/specs/opencode-wsl-vscode-sidebar.md
+[target-spec]: docs/specs/target-path-actions.md
 [doc-tdd]: docs/doc-tdd.md
 [license]: LICENSE

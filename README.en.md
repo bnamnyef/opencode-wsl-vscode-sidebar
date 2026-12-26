@@ -12,6 +12,12 @@ A native VS Code sidebar that lists the projects and sessions of an OpenCode 2.x
 - **Current project**: the project of the last session launched from this sidebar in the current window is pinned to the top and auto-expanded; if you collapse it manually it stays collapsed until the current project changes.
 - **Running state**: derived from `/api/session/active` and reconciled with the event stream (SSE); when the service goes offline the last snapshot is kept with a retryable offline state.
 - **Other actions**: `Show all N projects` / `Show recent 6` toggle project scope, `Refresh Sessions` refreshes manually, and `Retry Connection` retries the connection.
+- **Hover/context quick actions**: Project and session rows expose "Open Target in Current Window Terminal" and "Connect Target in New Window" in the hover toolbar and context menu without changing the primary click behavior (projects expand/collapse, sessions open a session terminal).
+  - **Windows path semantics**: `/mnt/<single ASCII letter>` maps to the matching drive (for example `/mnt/c` → `C:\`), and native `X:\...` / `X:/...` paths normalize to an uppercase drive with `\` separators; spaces, Unicode, and `%?#` are passed verbatim through URIs. The current-window action only creates a local terminal (`cwd` is the local path), and the new-window action only opens a local folder; neither triggers Remote-WSL.
+  - **WSL path semantics**: `/home/...`, `/`, `~`, `~/...`, `/mnt/wsl*`, `/mnt/cc`, and `/mnt/foo` are WSL paths. The target distro is `opencodeProjects.distro` when set; otherwise it comes from the read-only `wsl.exe --list --verbose` default `*` or the only installed distro. When the current window is already connected to that distro, the current-window action opens a terminal in that distro; otherwise it calls `openFolder(..., { forceReuseWindow: true })` and, on activation within 30 seconds with the same authority and exact path, opens the remote terminal. The new-window action calls `openFolder(..., { forceNewWindow: true })`. `~` and `~/...` expand inside the target distro, and a failed expansion opens nothing.
+  - **Failures and limits**: If the Remote-WSL extension (`ms-vscode-remote.remote-wsl`) is missing, the target distro is missing or cannot be resolved, `~` expansion fails, or `vscode.openFolder` fails, the extension shows a warning containing the failure category instead of silently opening a wrong folder; Windows targets are unaffected by a missing Remote-WSL extension.
+  - **Action boundaries**: Actions only open directories: they never start a session, never write `lastSessionID`, and never change expansion or `showAll`. Empty paths, relative paths, any `..` path segment, `~user`, UNC paths, drive-relative paths, and paths containing control characters, BiDi characters, or zero-width characters are rejected with a warning.
+  - **Workspace guards**: Untrusted workspaces and virtual workspaces (`untitled`, `vscode-vfs`, `memfs`, and other non-`file`/non-`vscode-remote` schemes) block open actions at runtime with a warning; Remote-WSL `vscode-remote` windows are not treated as virtual.
 
 ## Requirements
 
@@ -19,6 +25,7 @@ A native VS Code sidebar that lists the projects and sessions of an OpenCode 2.x
 - OpenCode 2.x installed in WSL with its background service running (`~/.local/state/opencode/service.json` provides the URL and password).
 - Service details can be read through `wsl.exe`, and the Windows side can reach the service's loopback address (for example `networkingMode=mirrored`).
 - The window must be a **trusted workspace** (untrusted and virtual workspaces are not supported).
+- Hover/context open actions for WSL targets require the Remote-WSL extension `ms-vscode-remote.remote-wsl`; Windows target actions do not require Remote-WSL.
 - This extension is distributed only as a VSIX and is not published to the Marketplace.
 
 ## Quick Start
@@ -56,7 +63,7 @@ Source is split into `src/core/*` (pure logic and Node capabilities, must not im
 ## Documentation
 
 - [PLAN.md](PLAN.md): design decisions, implementation plan, and acceptance criteria.
-- [Spec and acceptance criteria](docs/specs/opencode-wsl-vscode-sidebar.md): current specification, ACs, and acceptance records.
+- [Spec and acceptance criteria](docs/specs/opencode-wsl-vscode-sidebar.md): current specification, ACs, and acceptance records; path classification and quick actions are specified in [target-path-actions](docs/specs/target-path-actions.md).
 - [Development conventions](docs/doc-tdd.md): doc-tdd workflow, test commands, and commit rules.
 
 ## License
