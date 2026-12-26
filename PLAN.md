@@ -477,6 +477,6 @@ opencode-wsl-vscode-sidebar/
 - 更名前 VSIX 已安装到 Windows VS Code：`lobmag.opencode-projects@0.1.0`（`code.cmd --install-extension ... --force` 成功）。
 - S1 通过：同一测试会话两个 TUI 客户端同时接入，分别发送提示后两边内容一致、无重复或新会话；关闭一个后另一个仍可用，服务 PID 不变；测试会话已删除。因此采用“每次点击新开终端”。
 - S2 部分完成：PowerShell 经 `C:\Windows\System32\wsl.exe --cd /tmp/opencode --exec /home/lobmag/.local/bin/opencode --version` 返回 `opencode v2.6.7`；`GET /api/session/<不存在 ID>` 返回 404。真实 VS Code 窗口里的重载、树显示、点击会话开终端、自动展开、运行状态刷新与 Remote-WSL 本地终端仍需手工验收。
-- 参考审阅（`_ref/` 10 个候选插件，3 个子代理各自全量审阅）采纳项：BiDi/不可见字符清洗、id/标题上限、离线不信 running、项目展开幂等、分页短页/空页终止与 cursor-only 续页、`service.json` 与 `/api/info` 的版本/pid 校验、`discover(true)` 取代旧 in-flight、SSE 以 `server.connected` 确认订阅、预检 offline 触发重新发现、`opencode` 可执行性验证、受信任工作区检查、dispose 清空凭据、补 `LICENSE`、`.vscodeignore` 排除 `_ref/**`、`.swarm/**`、`_history/**`、`docs/**`、`PLAN.md` 与 `QUESTIONS.md` 等。
+- 参考审阅（`_ref/` 10 个候选插件，3 个子代理各自全量审阅）采纳项：BiDi/不可见字符清洗、id/标题上限、离线不信 running、项目展开幂等、分页短页/空页终止与 cursor-only 续页、`service.json` 与 `/api/info` 的版本/pid 校验、`discover(true)` 取代旧 in-flight、SSE 以 `server.connected` 确认订阅、预检 offline 触发重新发现、`opencode` 可执行性验证、受信任工作区检查、dispose 清空凭据、补 `LICENSE`、`.vscodeignore` 排除 `_ref/**`、`.swarm/**`、`.worktrees/**`、`_history/**`、`docs/**`、`PLAN.md` 与 `QUESTIONS.md` 等。
 - 参考审阅未采纳项：乐观 running/事件 stamp、持久化离线快照、终端复用/回执、double-read 稳定性、lazy tooltip、`sendText` 字符串启动、按终端名复用、旧协议/全量 SSE、自起服务等；理由是与当前“原生树 + 点击新终端”的目标无关或会引入更大风险。
 - 参考实现未复制任何代码；`variants/` 已归档到 `.swarm/archive/variants-20261226.tar.gz`，保留为历史 swarm 记录，不进入仓库根或 VSIX。

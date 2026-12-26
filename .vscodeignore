@@ -8,6 +8,7 @@ test/**
 docs/**
 _ref/**
 .swarm/**
+.worktrees/**
 _history/**
 node_modules/**
 **/*.map
