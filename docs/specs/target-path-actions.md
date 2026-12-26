@@ -106,11 +106,13 @@ owner: lobmag
 - 阶段 1：`test/core/paths.test.ts` 以 `npm run check` 先红（缺少 `src/core/paths.ts`，TS2307 / 退出码 2），实现 `src/core/paths.ts` 后全绿（171 个测试通过）；AC-27 覆盖 Windows/WSL/invalid 表、`isVirtualWorkspace`、`buildTildeExpandArgs` 静态脚本与位置参数、`parseTildeExpandOutput` 与远程 URI 构造。
 - 阶段 2：`test/core/directory-actions.test.ts` 以 `npm run check` 先红（缺少 `src/core/directory-actions.ts`，TS2307 / 退出码 2），实现 `src/core/directory-actions.ts` 后全绿（192 个测试通过）；覆盖 AC-28 目标解析与回退、AC-29 Windows 本地动作、AC-30 WSL 发行版/`~`/终端/复用窗口 pending/新窗口、AC-31 失败类别警告、AC-32 非法路径零副作用、AC-34 运行期 trust/virtual guard，以及 AC-33 纯参数提取与 pending 29999/30000+ ms 边界。
 - 阶段 3：在 `test/core/presenter.test.ts` 增加行字段断言、新增 `test/core/manifest.test.ts` 静态断言，先观察到 `npm run check` 红（presenter 行缺 `targetDirectory`/`contextValue` 的 TS2339 与清单/源码断言失败）；实现 presenter 行字段、tree `contextValue`、commands 新命令与参数提取、`src/vscode/directory-targets.ts` 薄适配、extension pending 消费、`package.json`/`package-lock.json` 版本 `0.2.0` 与菜单后全绿（200 个测试通过）。
-- 自动化核心测试、静态清单/架构测试与打包验证在后续切片记录；AC-35 保持手工待验。
+- 阶段 5 最终验证：`npm run check` 通过（类型检查 + 200 个测试，200 通过 / 0 失败）；`python3 "$HOME/.config/opencode/skills/doc-tdd/scripts/check.py" --git --language` 输出 2 spec(s), 0 error(s), 0 warning(s)；`npm run bundle` 生成 `dist/extension.js`（129.4kb）；`npm run package` 生成 `release/opencode-wsl-vscode-sidebar.vsix`（8 个条目，44.09 KB），仅包含 `[Content_Types].xml`、`extension.vsixmanifest`、`LICENSE.txt`、`README.en.md`、`package.json`、`readme.md`、`dist/extension.js` 与 `media/opencode.svg`，不含 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap 或 `node_modules/`。
+- AC-35 需真实 Windows VS Code 与 Remote-WSL 手工验收，保持未勾选；本规格状态保持 `active`。
 
 ## 变更记录
 
 - 2026-12-26 初始版本，冻结 AC-27 至 AC-35（status=draft，commit `5644583`）
 - 2026-12-26 实现路径分类、虚拟工作区判定、`~` 展开参数/输出解析与远程 URI 构造（AC-27，status=active，commit `8649f02`）
 - 2026-12-26 实现目录动作决策、发行版解析、参数提取、pending 纯函数与消费流程（AC-28 至 AC-32，AC-33 参数提取，AC-34 核心 guard，commit `22c3cfc`）
-- 2026-12-26 接入 presenter 行字段、tree contextValue、commands 打开动作、VS Code 目录动作适配器、extension pending 消费与 0.2.0 清单菜单（AC-33、AC-34）
+- 2026-12-26 接入 presenter 行字段、tree contextValue、commands 打开动作、VS Code 目录动作适配器、extension pending 消费与 0.2.0 清单菜单（AC-33、AC-34，commit `bb03216`）
+- 2026-12-26 完成 v0.2.0 全量检查、doc-tdd 检查、bundle 与 VSIX 打包验证；AC-27 至 AC-34 自动化通过，AC-35 手工待验

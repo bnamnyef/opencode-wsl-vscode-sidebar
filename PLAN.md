@@ -1,6 +1,6 @@
 # opencode-wsl-vscode-sidebar 实施计划
 
-- 状态：v0.1.0 已实现（AC-12 待真实 Windows 手工验收；原方案经 11 份独立方案 + 5 份交叉审阅收敛）；v0.2.0 路径分类与悬停快捷动作规格已建立，实现进行中（AC-35 待真实 Windows 手工验收）
+- 状态：v0.1.0 已实现（AC-12 待真实 Windows 手工验收；原方案经 11 份独立方案 + 5 份交叉审阅收敛）；v0.2.0 路径分类与悬停快捷动作已实现（AC-27 至 AC-34 自动化通过，AC-35 待真实 Windows 手工验收）
 - 日期：2026-12-25
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
@@ -497,8 +497,10 @@ opencode-wsl-vscode-sidebar/
 - 参考审阅未采纳项：乐观 running/事件 stamp、持久化离线快照、终端复用/回执、double-read 稳定性、lazy tooltip、`sendText` 字符串启动、按终端名复用、旧协议/全量 SSE、自起服务等；理由是与当前“原生树 + 点击新终端”的目标无关或会引入更大风险。
 - 参考实现未复制任何代码；`variants/` 已归档到 `.swarm/archive/variants-20261226.tar.gz`，保留为历史 swarm 记录，不进入仓库根或 VSIX。
 
-## 13. v0.2.0 实施与验证记录（进行中）
+## 13. v0.2.0 实施与验证记录
 
-- 规格：新增 `docs/specs/target-path-actions.md`（AC-27 至 AC-35 冻结文本，初始 `draft`，实现后 `active`，AC-35 保持手工未勾选）；修订旧规格 AC-11 与边界/接口/变更记录；更新 README（中文/英文）与 PLAN。
+- 规格：新增 `docs/specs/target-path-actions.md`（AC-27 至 AC-35 冻结文本，初始 `draft`；实现后 `active` 并勾选 AC-27 至 AC-34；AC-35 保持手工未勾选）；修订旧规格 AC-11 与边界/接口/变更记录；更新 README（中文/英文）与 PLAN。
 - 范围：路径分类（`src/core/paths.ts`）、目录动作决策与 pending（`src/core/directory-actions.ts`）、VS Code 薄适配（`src/vscode/directory-targets.ts`）、presenter `targetDirectory`/`contextValue`、tree `contextValue`、commands 两个打开动作、extension pending 消费、`package.json`/`package-lock.json` 版本 `0.2.0` 与菜单。
-- 验证记录将在自动化测试与打包完成后补入；AC-35 仍需真实 Windows + Remote-WSL 手工验收。
+- 测试：新增 `test/core/paths.test.ts`、`test/core/directory-actions.test.ts`、`test/core/manifest.test.ts`，并在 `test/core/presenter.test.ts` 补充行字段断言；既有 164 个测试保持通过，总计 200 个测试通过、0 失败。
+- 验证：`npm run check` 通过；`python3 "$HOME/.config/opencode/skills/doc-tdd/scripts/check.py" --git --language` 输出 2 spec(s), 0 error(s), 0 warning(s)；`npm run bundle` 生成 `dist/extension.js`（129.4kb）；`npm run package` 生成 `release/opencode-wsl-vscode-sidebar.vsix`（8 个条目，44.09 KB），VSIX 仅含清单、README、LICENSE、`dist/extension.js` 与 `media/opencode.svg`，不含 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap 或 `node_modules/`。
+- 待验：AC-35 需真实 Windows VS Code + Remote-WSL 手工验收；不实现双树、置顶、终端检测与自动恢复（分别留待 v0.3.0、v0.4.0、v0.5.0）。
