@@ -62,10 +62,10 @@ function listSourceFiles(dir: string): string[] {
   return result.sort()
 }
 
-test("manifest version is 0.2.1 in package.json and package-lock.json", () => {
-  assert.equal(pkg.version, "0.2.1")
-  assert.equal(lock.version, "0.2.1")
-  assert.equal(lock.packages?.[""]?.version, "0.2.1")
+test("manifest version is 0.2.2 in package.json and package-lock.json", () => {
+  assert.equal(pkg.version, "0.2.2")
+  assert.equal(lock.version, "0.2.2")
+  assert.equal(lock.packages?.[""]?.version, "0.2.2")
 })
 
 test("manifest keeps view, old commands, settings, capabilities, and adds exactly the two open target commands", () => {

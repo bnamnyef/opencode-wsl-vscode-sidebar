@@ -8,7 +8,7 @@
 
 - **原生树视图**：Activity Bar 中的 `Projects → 项目 → 会话`，不使用 webview。
 - **点击即进会话**：每次点击都新建一个集成终端，通过 `wsl.exe` 执行 `opencode --session <id>`，不打开内容页、不修改会话；启动前预检会话 ID 是否仍存在，避免误建新会话。
-- **默认展示规则**：显示最近 6 个项目；项目折叠时最多 3 条会话，展开时最多 10 条；超出时出现 `… N more`（打开该项目全部会话的 QuickPick），视图标题栏提供全局 `Open Session...`。
+- **默认展示规则**：显示最近 6 个项目；项目折叠时最多 3 条会话，展开时最多 10 条；超出时出现 `… N more`（打开该项目全部会话的 QuickPick；QuickPick 项只使用 VS Code 稳定 API 字段，项目路径显示在 `detail` 行），视图标题栏提供全局 `Open Session...`。
 - **当前项目**：本窗口最后一次从侧栏启动的会话所在项目会置顶并自动展开；用户手动折叠后保持折叠，直到当前项目变化。
 - **运行状态**：来自 `/api/session/active` 与事件流（SSE）的实时对账；服务离线时保留旧快照并显示可重试的离线状态。
 - **其他入口**：`Show all N projects` / `Show recent 6` 切换项目范围，`Refresh Sessions` 手动刷新，`Retry Connection` 重试连接。
@@ -64,7 +64,7 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 ## 文档
 
 - [PLAN.md][plan]：设计决策、实施计划与验收标准。
-- [规格与验收标准][spec]：当前规格、AC 与验收记录；路径分类与悬停快捷动作见 [target-path-actions 规格][target-spec]。
+- [规格与验收标准][spec]：当前规格、AC 与验收记录；路径分类与悬停快捷动作见 [target-path-actions 规格][target-spec]；v0.2.2 QuickPick 修复见 [v022-more-sessions-fix 规格][more-sessions-spec]。
 - [开发约定][doc-tdd]：doc-tdd 流程、测试命令与提交规范。
 
 ## 许可证
@@ -90,5 +90,6 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 [plan]: PLAN.md
 [spec]: docs/specs/opencode-wsl-vscode-sidebar.md
 [target-spec]: docs/specs/target-path-actions.md
+[more-sessions-spec]: docs/specs/v022-more-sessions-fix.md
 [doc-tdd]: docs/doc-tdd.md
 [license]: LICENSE

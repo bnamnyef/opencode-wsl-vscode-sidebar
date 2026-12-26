@@ -8,7 +8,7 @@ A native VS Code sidebar that lists the projects and sessions of an OpenCode 2.x
 
 - **Native tree view**: `Projects → project → session` in the Activity Bar, with no webview.
 - **Click to open a session**: every click opens a new integrated terminal running `opencode --session <id>` via `wsl.exe`; the session is checked for existence first so a missing ID cannot silently create a new session.
-- **Display defaults**: the 6 most recent projects; up to 3 sessions per collapsed project and 10 per expanded project; extra sessions appear as `… N more` (a QuickPick of all sessions in that project), plus a global `Open Session...` action in the view title.
+- **Display defaults**: the 6 most recent projects; up to 3 sessions per collapsed project and 10 per expanded project; extra sessions appear as `… N more` (a QuickPick of all sessions in that project; QuickPick items use only stable VS Code API fields and show the project path in the `detail` line), plus a global `Open Session...` action in the view title.
 - **Current project**: the project of the last session launched from this sidebar in the current window is pinned to the top and auto-expanded; if you collapse it manually it stays collapsed until the current project changes.
 - **Running state**: derived from `/api/session/active` and reconciled with the event stream (SSE); when the service goes offline the last snapshot is kept with a retryable offline state.
 - **Other actions**: `Show all N projects` / `Show recent 6` toggle project scope, `Refresh Sessions` refreshes manually, and `Retry Connection` retries the connection.
@@ -64,7 +64,7 @@ Source is split into `src/core/*` (pure logic and Node capabilities, must not im
 ## Documentation
 
 - [PLAN.md](PLAN.md): design decisions, implementation plan, and acceptance criteria.
-- [Spec and acceptance criteria](docs/specs/opencode-wsl-vscode-sidebar.md): current specification, ACs, and acceptance records; path classification and quick actions are specified in [target-path-actions](docs/specs/target-path-actions.md).
+- [Spec and acceptance criteria](docs/specs/opencode-wsl-vscode-sidebar.md): current specification, ACs, and acceptance records; path classification and quick actions are specified in [target-path-actions](docs/specs/target-path-actions.md); the v0.2.2 QuickPick fix is specified in [v022-more-sessions-fix](docs/specs/v022-more-sessions-fix.md).
 - [Development conventions](docs/doc-tdd.md): doc-tdd workflow, test commands, and commit rules.
 
 ## License

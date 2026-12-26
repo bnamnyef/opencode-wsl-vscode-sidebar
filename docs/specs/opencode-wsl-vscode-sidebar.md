@@ -93,3 +93,4 @@ owner: lobmag
 - 2026-12-26 v0.2.0 实现并通过 200 个测试、doc-tdd 检查、bundle 与 VSIX 打包；AC-27 至 AC-34 自动化通过，AC-35 待真实 Windows 手工验收
 - 2026-12-27 合并 v0.2.0（`e0d5af6`）并完成评审修复（`6ce6d3c`，严格发行版/authority 校验、核心 WSL 列表解码解析与测试、pending 消费 guard/失败提示、Remote-WSL 前置检查、AC-27 排版规范化）；206 个测试通过，AC-35 保持手工待验；VSIX 排除本地需求文档（`01d07f5`）
 - 2026-12-27 v0.2.1 中文界面本地化（`docs/specs/v021-localization.md` AC-56）：清单 `%key%` NLS 与运行时 l10n 资源、`"l10n": "./l10n"`、207 个测试通过；命令/视图/设置/持久化不变；`5b42600` 重新打包安装并在真实 Windows VS Code 重载验收中文界面与日志
+- 2026-12-27 v0.2.2 修复 `… N more` / 全局 QuickPick 使用未批准 `quickPickItemTooltip` 提案字段导致 `showQuickPick` 抛错（`docs/specs/v022-more-sessions-fix.md` AC-57）：移除 `toQuickPickItems` 的 `tooltip` 字段，保留树 tooltip 本地化与 QuickPick 选择/取消语义，版本升至 `0.2.2`，209 个测试通过
