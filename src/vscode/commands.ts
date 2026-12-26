@@ -11,6 +11,12 @@ import {
   type OpenSessionPorts,
   type OpenSessionResult,
 } from "../core/launch.ts"
+import {
+  extractDirectoryActionArgument,
+  openDirectoryTarget,
+  type DirectoryActionMode,
+  type DirectoryActionPorts,
+} from "../core/directory-actions.ts"
 import { pickGlobalSession, pickProjectSession } from "./pickers.ts"
 import type { TerminalLauncher } from "./terminal.ts"
 import { UNTRUSTED_WORKSPACE_MESSAGE } from "./terminal.ts"
@@ -23,6 +29,8 @@ export const COMMAND_IDS = {
   refresh: "opencodeProjects.refresh",
   retry: "opencodeProjects.retry",
   toggleShowAll: "opencodeProjects.toggleShowAll",
+  openTargetCurrentWindow: "opencodeProjects.openTargetCurrentWindow",
+  openTargetNewWindow: "opencodeProjects.openTargetNewWindow",
 } as const
 
 export type CommandsCoordinator = Pick<
@@ -40,6 +48,7 @@ export type CommandHost = {
   tree: CommandsTree
   terminal: TerminalLauncher
   workspaceState: Pick<vscode.Memento, "update">
+  directoryTargets: DirectoryActionPorts
 }
 
 function fireAndForget(promise: Promise<void> | PromiseLike<void> | void): void {
@@ -264,6 +273,21 @@ export function registerCommands(host: CommandHost): vscode.Disposable {
     await host.tree.toggleShowAll()
   }
 
+  async function openTargetCommand(
+    mode: DirectoryActionMode,
+    arg?: unknown,
+  ): Promise<void> {
+    const extracted = extractDirectoryActionArgument(arg)
+    if (extracted.kind !== "valid") {
+      warn("OpenCode: invalid open target.")
+      return
+    }
+    await openDirectoryTarget(
+      { target: extracted.targetDirectory, mode },
+      host.directoryTargets,
+    )
+  }
+
   const registrations = [
     vscode.commands.registerCommand(
       COMMAND_IDS.openSession,
@@ -282,6 +306,14 @@ export function registerCommands(host: CommandHost): vscode.Disposable {
     vscode.commands.registerCommand(
       COMMAND_IDS.toggleShowAll,
       safe(toggleShowAllCommand),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.openTargetCurrentWindow,
+      safe((arg?: unknown) => openTargetCommand("current-window", arg)),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.openTargetNewWindow,
+      safe((arg?: unknown) => openTargetCommand("new-window", arg)),
     ),
   ]
   return vscode.Disposable.from(...registrations)

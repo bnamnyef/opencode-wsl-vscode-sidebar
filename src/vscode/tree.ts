@@ -246,6 +246,9 @@ export class ProjectsTreeController
     if (row.description !== undefined) item.description = row.description
     item.tooltip = row.tooltip
     item.iconPath = iconFor(row.icon)
+    if (row.kind === "project" || row.kind === "session") {
+      item.contextValue = row.contextValue
+    }
 
     // Project rows deliberately rely on native disclosure and never get a command.
     if (row.kind !== "project") {

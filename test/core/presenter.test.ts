@@ -849,3 +849,42 @@ test("project rows with only ineligible sessions are not shown", () => {
   const view = buildTreeView(treeInput({ snapshot }))
   assert.deepEqual(view.rows.map((row) => row.id), ["status:empty"])
 })
+
+// @spec:target-path-actions @ac:AC-28 @ac:AC-33
+test("project and session rows expose targetDirectory and contextValue without changing primary actions", () => {
+  const snapshot = makeSnapshot({
+    projects: [makeProject("p1", "/home/proj", "Proj")],
+    sessions: [
+      makeSession("ses_dir", "p1", "/home/proj/worktree", NOW, { title: "Dir" }),
+      makeSession("ses_empty", "p1", "", NOW - 1_000, { title: "Empty" }),
+      makeSession("ses_bad", "p1", "relative/path", NOW - 2_000, { title: "Bad" }),
+      makeSession("ses_dotdot", "p1", "/home/proj/../escape", NOW - 3_000, { title: "Escape" }),
+    ],
+  })
+  const view = buildTreeView(
+    treeInput({
+      snapshot,
+      prefs: { expanded: ["/home/proj"], showAll: false },
+    }),
+  )
+  const project = projectRowsOf(view)[0]
+  assert.equal(project.projectKey, "/home/proj")
+  assert.equal(project.targetDirectory, "/home/proj")
+  assert.equal(project.contextValue, "opencode.project")
+  assert.deepEqual(project.action, { type: "none" })
+
+  const sessions = ofKind(project.children, "session")
+  const byID = new Map(sessions.map((row) => [row.sessionID, row]))
+  assert.equal(byID.get("ses_dir")?.targetDirectory, "/home/proj/worktree")
+  assert.equal(byID.get("ses_empty")?.targetDirectory, "/home/proj")
+  assert.equal(byID.get("ses_bad")?.targetDirectory, "relative/path")
+  assert.equal(byID.get("ses_dotdot")?.targetDirectory, "/home/proj/../escape")
+  for (const session of sessions) {
+    assert.equal(session.contextValue, "opencode.session")
+    assert.equal(session.action.type, "openSession")
+  }
+  assert.deepEqual(
+    sessions.map((row) => row.sessionID),
+    ["ses_dir", "ses_empty", "ses_bad", "ses_dotdot"],
+  )
+})

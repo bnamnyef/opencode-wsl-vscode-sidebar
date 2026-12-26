@@ -156,7 +156,7 @@ export function classifyTargetPath(raw: unknown): TargetPath {
     return { kind: "invalid", reason: "tilde-user" }
   }
 
-  const mountMatch = /^\/mnt\/([A-Za-z])(?:\/(.*))?$/.exec(raw)
+  const mountMatch = raw.match(/^\/mnt\/([A-Za-z])(?:\/(.*))?$/)
   if (mountMatch) {
     const drive = mountMatch[1].toUpperCase()
     const rest = (mountMatch[2] ?? "").replace(/^\/+/, "").replace(/\/+$/, "")
@@ -167,7 +167,7 @@ export function classifyTargetPath(raw: unknown): TargetPath {
     }
   }
 
-  const nativeDrive = /^([A-Za-z]):[\\/](.*)$/.exec(raw)
+  const nativeDrive = raw.match(/^([A-Za-z]):[\\/](.*)$/)
   if (nativeDrive) {
     const drive = nativeDrive[1].toUpperCase()
     const rest = raw.slice(3)
