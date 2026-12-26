@@ -18,7 +18,15 @@ v0.2.1 在 Windows VS Code 中点击项目展开行末尾的 `… 1 more` / `…
 1. Windows VS Code 使用中文界面安装 v0.2.1 扩展并重载窗口。
 2. 展开一个会话数超过 10 条的项目，项目子节点末尾显示 `… 1 more` 或 `… N more`。
 3. 点击 `… N more` 行，扩展弹出 `OpenCode: command failed. Try refreshing.`，项目会话 QuickPick 未出现。
-4. Windows VS Code `renderer.log` 记录真实异常：`[opencode-wsl-vscode-sidebar] command failed: Error: Extension 'lobmag.opencode-wsl-vscode-sidebar' CANNOT use API proposal: quickPickItemTooltip.`。
+4. Windows VS Code `renderer.log` 记录真实异常：`[opencode-wsl-vscode-sidebar] command failed: Error: Extension 'lobmag.opencode-wsl-vscode-sidebar' CANNOT use API proposal: quickPickItemTooltip.` 与 `Its package.json#enabledApiProposals-property declares: [] but NOT quickPickItemTooltip.`。
+
+## 期望行为
+
+点击 `… N more` 行打开该项目全部合格会话的 QuickPick；选择会话后进入原有启动流程，按 Escape 取消不启动会话，无可用会话时提示没有可用会话。
+
+## 实际行为
+
+点击 `… N more` 行后 QuickPick 不打开，界面显示 `OpenCode: command failed. Try refreshing.`。
 
 ## 根因
 
@@ -55,7 +63,7 @@ v0.2.1 在 Windows VS Code 中点击项目展开行末尾的 `… 1 more` / `…
 - `src/vscode/pickers.ts`：`toQuickPickItems` 返回项字段固定为 `label`、`description`、`detail`、`iconPath`、`row`；移除 `tooltip` 字段与 `localizeTooltip` 导入；继续使用 `t()` 本地化 `Running` 后缀与 QuickPick 占位文案。
 - `src/vscode/l10n.ts`：`localizeTooltip` 保留，供 `src/vscode/tree.ts` 的 `TreeItem.tooltip` 使用。
 - `package.json`、`package-lock.json`：版本从 `0.2.1` 升至 `0.2.2`。
-- `test/core/pickers.test.ts`：使用 VS Code 桩模块加载真实 `src/vscode/pickers.ts`，校验 QuickPick 项字段集合、字段语义与选择/取消行为。
+- `test/core/pickers.test.ts`：使用 VS Code 桩模块加载真实 `src/vscode/pickers.ts`，校验 QuickPick 项字段集合、字段语义与选择/取消行为；静态用例同时断言 `package.json` 不声明 `enabledApiProposals`。
 
 ## 可观测性
 
@@ -71,6 +79,7 @@ v0.2.1 在 Windows VS Code 中点击项目展开行末尾的 `… 1 more` / `…
 - Red：新增 `test/core/pickers.test.ts`（`@spec:v022-more-sessions-fix @ac:AC-57`），在未修改实现前运行 `node --test test/core/pickers.test.ts`，2 个用例均失败：`project QuickPick items use only stable fields and preserve selection and cancellation` 报告 `QuickPick item must not use proposed tooltip`（`Object.hasOwn(item, "tooltip")` 为 `true`），`picker adapter avoids proposed tooltip API while tree tooltip localization remains wired` 报告 `pickers.ts` 源码含 `quickPickItemTooltip`。
 - Green：从 `src/vscode/pickers.ts` 的 `toQuickPickItems` 返回对象移除 `tooltip` 字段并移除未使用的 `localizeTooltip` 导入，QuickPick 项字段固定为 `label`、`description`、`detail`、`iconPath`、`row`；`toQuickPickItems` 继续用 `t()` 本地化 `Running` 后缀，占位文案继续用 `t()` 本地化；`src/vscode/tree.ts` 的 `item.tooltip = localizeTooltip(row.tooltip)` 与 `src/vscode/l10n.ts` 的 `localizeTooltip` 保持不变。
 - 验证：`node --test test/core/pickers.test.ts` 通过 2/2；`npm run check` 通过（209/209 测试，0 失败，0 跳过）；`python3 "$HOME/.config/opencode/skills/doc-tdd/scripts/check.py" --git --language` 0 error / 0 warning；`npm run bundle` 生成 `dist/extension.js`。真实 Windows VS Code 界面点击 `… N more` 的验收由主会话在合并后执行，本子任务未运行 Windows GUI。
+- 合并后交叉审阅吸收（2026-12-27）：子代理 A 与 B 一致选择 B 基线；主代理在 `test/core/pickers.test.ts` 静态用例补充 `enabledApiProposals` 缺失断言，并补充 `renderer.log` 完整证据行与期望/实际行为章节。
 - 版本：`package.json`、`package-lock.json` 版本升至 `0.2.2`，`test/core/manifest.test.ts` 版本期望同步更新。
 
 ## 变更记录

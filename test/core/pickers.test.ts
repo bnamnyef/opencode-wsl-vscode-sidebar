@@ -142,6 +142,11 @@ test("picker adapter avoids proposed tooltip API while tree tooltip localization
   assert.equal(pickersSource.includes("quickPickItemTooltip"), false)
   assert.equal(/\btooltip\s*:/.test(pickersSource), false)
 
+  const manifest = JSON.parse(
+    readFileSync(join(root, "package.json"), "utf8"),
+  ) as Record<string, unknown>
+  assert.equal("enabledApiProposals" in manifest, false)
+
   const treeSource = readFileSync(join(root, "src/vscode/tree.ts"), "utf8")
   assert.match(treeSource, /item\.tooltip\s*=\s*localizeTooltip\(row\.tooltip\)/)
 
