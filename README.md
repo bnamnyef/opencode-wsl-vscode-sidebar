@@ -56,6 +56,8 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 ## 文档
 
 - [PLAN.md][plan]：设计决策、实施计划与验收标准。
+- [规格与验收标准][spec]：当前规格、AC 与验收记录。
+- [开发约定][doc-tdd]：doc-tdd 流程、测试命令与提交规范。
 
 ## 许可证
 
@@ -78,4 +80,6 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 
 [en]: README.en.md
 [plan]: PLAN.md
+[spec]: docs/specs/opencode-wsl-vscode-sidebar.md
+[doc-tdd]: docs/doc-tdd.md
 [license]: LICENSE

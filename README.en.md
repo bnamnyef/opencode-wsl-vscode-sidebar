@@ -56,6 +56,8 @@ Source is split into `src/core/*` (pure logic and Node capabilities, must not im
 ## Documentation
 
 - [PLAN.md](PLAN.md): design decisions, implementation plan, and acceptance criteria.
+- [Spec and acceptance criteria](docs/specs/opencode-wsl-vscode-sidebar.md): current specification, ACs, and acceptance records.
+- [Development conventions](docs/doc-tdd.md): doc-tdd workflow, test commands, and commit rules.
 
 ## License
 

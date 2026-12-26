@@ -20,11 +20,9 @@ coverage/
 .DS_Store
 Thumbs.db
 
-# Local research, history and docs (not part of the extension)
-/ref/
+# Local research and history (not part of the extension)
+/_ref/
 /_history/
-/variants/
-/docs/
 
 # Swarm process records and worktrees
 /.swarm/
