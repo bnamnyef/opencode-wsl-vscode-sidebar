@@ -1,6 +1,6 @@
 # opencode-wsl-vscode-sidebar 实施计划
 
-- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）与 v0.2.1（中文界面本地化）已实现（AC-12、AC-35 与 v0.2.1 手工界面项待验收；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
+- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）与 v0.2.1（中文界面本地化）已实现（AC-12、AC-35 待验收；v0.2.1 中文界面已验收；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
 - 日期：2026-12-27
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
@@ -502,7 +502,7 @@ opencode-wsl-vscode-sidebar/
 
 - 规格：新增 `docs/specs/v021-localization.md`（AC-56）。
 - 实现：`package.json` 版本 `0.2.1`、清单文案改用 `%key%` 占位符并声明 `"l10n": "./l10n"`；新增 `package.nls.json`/`package.nls.zh-cn.json`、`l10n/bundle.l10n.json`/`l10n/bundle.l10n.zh-cn.json` 与 `src/vscode/l10n.ts`；tree/pickers/commands/directory-targets/terminal 接入本地化辅助函数，动态会话标题与路径不进入翻译查找。
-- 验证：`npm run check` 通过（207/207）；`check.py --git --language` 0 error / 0 warning；`npm run bundle`、`npm run package` 通过，VSIX 包含 `package.nls*.json` 与 `l10n/bundle.l10n*.json`；真实 Windows VS Code 中文界面待/经界面自动化核对。
+- 验证：`npm run check` 通过（207/207）；`check.py --git --language` 0 error / 0 warning；`npm run bundle`、`npm run package` 通过（VSIX 12 个条目、49.52 KB，包含 `package.nls*.json` 与 `l10n/bundle.l10n*.json`）；2026-12-27 将 `5b42600` 打包安装至 Windows VS Code 并 Reload Window 后，经截图/日志核对中文视图名“OpenCode: 项目”、中文命令标题、中文设置说明与树标签，exthost 日志无本扩展已知固定 key 的缺失本地化告警。
 
 ## 13. v0.2.0 实施与验证记录
 

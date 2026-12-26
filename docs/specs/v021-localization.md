@@ -35,7 +35,7 @@ v0.2.0 在中文 VS Code 环境中的扩展视图名、命令标题、设置说�
 
 ## 验收标准
 
-- [ ] **AC-56**：Given VS Code 显示语言为 `zh-cn`，When 用户查看扩展清单与界面，Then 扩展显示名、描述、视图容器与视图名、全部命令标题、设置说明通过 `package.nls.zh-cn.json` 显示中文，运行时通知、树视图状态/底部/更多会话标签、会话 tooltip 片段与 QuickPick 占位文案通过 `l10n/bundle.l10n.zh-cn.json` 显示中文，英文默认资源 `package.nls.json` 与 `l10n/bundle.l10n.json` 保持完整；所有命令 ID、视图 ID、设置键、持久化键与既有行为不变，`src/core` 仍不导入 `vscode`。
+- [x] **AC-56**：Given VS Code 显示语言为 `zh-cn`，When 用户查看扩展清单与界面，Then 扩展显示名、描述、视图容器与视图名、全部命令标题、设置说明通过 `package.nls.zh-cn.json` 显示中文，运行时通知、树视图状态/底部/更多会话标签、会话 tooltip 片段与 QuickPick 占位文案通过 `l10n/bundle.l10n.zh-cn.json` 显示中文，英文默认资源 `package.nls.json` 与 `l10n/bundle.l10n.json` 保持完整；所有命令 ID、视图 ID、设置键、持久化键与既有行为不变，`src/core` 仍不导入 `vscode`。
 
 ## 边界与错误
 
@@ -65,10 +65,12 @@ v0.2.0 在中文 VS Code 环境中的扩展视图名、命令标题、设置说�
 
 ## 实现与验证记录
 
-- 2026-12-27 实现中文界面本地化：`package.json` 版本升至 `0.2.1`，清单文案改为 `%key%` 占位符并新增 `"l10n": "./l10n"`；新增 `package.nls.json`/`package.nls.zh-cn.json` 与 `l10n/bundle.l10n.json`/`l10n/bundle.l10n.zh-cn.json`（20 个清单键与完整运行时键集合）；新增 `src/vscode/l10n.ts`，在 tree/pickers/commands/directory-targets/terminal 中仅对已知固定文案与模板做本地化，动态会话标题与路径原样返回。
-- 自动化验证：`npm run check` 通过（207/207 测试，0 skipped）；`check.py --git --language` 0 error / 0 warning；`npm run bundle` 生成 `dist/extension.js`；`npm run package` 生成包含 `package.nls.json`、`package.nls.zh-cn.json`、`l10n/bundle.l10n.json`、`l10n/bundle.l10n.zh-cn.json` 的 VSIX；真实 Windows VS Code 中文界面经界面自动化/截图核对。
+- 2026-12-27 实现中文界面本地化：`package.json` 版本升至 `0.2.1`，清单文案改为 `%key%` 占位符并新增 `"l10n": "./l10n"`；新增 `package.nls.json`/`package.nls.zh-cn.json` 与 `l10n/bundle.l10n.json`/`l10n/bundle.l10n.zh-cn.json`（16 个清单键与完整运行时键集合）；新增 `src/vscode/l10n.ts`，在 tree/pickers/commands/directory-targets/terminal 中仅对已知固定文案与模板做本地化，动态会话标题与路径原样返回。
+- 自动化验证：`npm run check` 通过（207/207 测试，0 skipped）；`check.py --git --language` 0 error / 0 warning；`npm run bundle` 生成 `dist/extension.js`（134.3 KB）；`npm run package` 生成包含 `package.nls.json`、`package.nls.zh-cn.json`、`l10n/bundle.l10n.json`、`l10n/bundle.l10n.zh-cn.json` 的 VSIX（12 个条目，49.52 KB）。
+- 真实 Windows 界面验收（2026-12-27，提交 `5b42600` 重新打包为 `opencode-wsl-vscode-sidebar-021.vsix`，安装至 `lobmag.opencode-wsl-vscode-sidebar-0.2.1`，执行 Reload Window 后核对）：侧栏视图标题显示“OpenCode: 项目”，项目/会话树标签显示“… 还有 2 个”等中文文案；命令面板输入 `>OpenCode: ` 显示“选择并打开会话...”“刷新会话”“重试连接”；设置 UI 搜索 `opencode` 显示扩展名“OpenCode WSL 侧栏”及设置项 `OpenCode Projects: Distro` / `OpenCode Projects: Opencode Path` 与中文说明；exthost 日志在本次重载激活后无本扩展已知固定 key 的 `no string found in i18n bundle` 告警（仅剩 VS Code 内置扩展的英文告警）；renderer 日志确认点击 `… 2 more` 时的失败原因为 `Extension 'lobmag.opencode-wsl-vscode-sidebar' CANNOT use API proposal: quickPickItemTooltip`，留待 v0.2.2 修复。
 
 ## 变更记录
 
 - 2026-12-27 初始版本，新增 AC-56，版本目标 `0.2.1`。
 - 2026-12-27 实现清单与运行时中文资源、`l10n` 声明与适配层本地化调用，207 个测试通过并打包验证。
+- 2026-12-27 使用 `5b42600` 重新打包、安装并在真实 Windows VS Code 中重载验收中文界面与日志，AC-56 勾选。
