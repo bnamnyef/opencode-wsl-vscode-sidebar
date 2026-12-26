@@ -7,7 +7,8 @@
 ```bash
 SKILL_DIR="${DOC_TDD_SKILL:-$HOME/.config/opencode/skills/doc-tdd}"
 ```
-本文档中的脚本命令都通过 `"$SKILL_DIR/scripts/..."` 调用；设置环境变量 `DOC_TDD_SKILL` 可以覆盖默认安装目录。
+
+以下命令通过 `"$SKILL_DIR/scripts/..."` 调用 skill 脚本；设置环境变量 `DOC_TDD_SKILL` 可以覆盖默认安装目录。
 
 ## 目录
 

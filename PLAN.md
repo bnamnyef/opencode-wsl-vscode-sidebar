@@ -3,7 +3,7 @@
 - 状态：v0.1.0 已实现（AC-12 待真实 Windows 手工验收；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
 - 日期：2026-12-25
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
-- 行为参考：OpenCode TUI 插件（本机历史参考，不随仓库分发）
+- 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
 - 目标环境：Windows 侧 VS Code（本地 UI 扩展宿主）+ WSL 内的 OpenCode 2.6.7
 
 ## 1. 目标
