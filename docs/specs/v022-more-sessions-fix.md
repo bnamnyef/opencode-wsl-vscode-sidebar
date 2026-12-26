@@ -80,6 +80,7 @@ v0.2.1 在 Windows VS Code 中点击项目展开行末尾的 `… 1 more` / `…
 - Green：从 `src/vscode/pickers.ts` 的 `toQuickPickItems` 返回对象移除 `tooltip` 字段并移除未使用的 `localizeTooltip` 导入，QuickPick 项字段固定为 `label`、`description`、`detail`、`iconPath`、`row`；`toQuickPickItems` 继续用 `t()` 本地化 `Running` 后缀，占位文案继续用 `t()` 本地化；`src/vscode/tree.ts` 的 `item.tooltip = localizeTooltip(row.tooltip)` 与 `src/vscode/l10n.ts` 的 `localizeTooltip` 保持不变。
 - 验证：`node --test test/core/pickers.test.ts` 通过 2/2；`npm run check` 通过（209/209 测试，0 失败，0 跳过）；`python3 "$HOME/.config/opencode/skills/doc-tdd/scripts/check.py" --git --language` 0 error / 0 warning；`npm run bundle` 生成 `dist/extension.js`。真实 Windows VS Code 界面点击 `… N more` 的验收由主会话在合并后执行，本子任务未运行 Windows GUI。
 - 合并后交叉审阅吸收（2026-12-27）：子代理 A 与 B 一致选择 B 基线；主代理在 `test/core/pickers.test.ts` 静态用例补充 `enabledApiProposals` 缺失断言，并补充 `renderer.log` 完整证据行与期望/实际行为章节。
+- 真实 Windows 界面验收（2026-12-27，`0.2.2` 重新打包为 `opencode-wsl-vscode-sidebar-022.vsix`，安装至 `lobmag.opencode-wsl-vscode-sidebar-0.2.2` 并 Reload Window 后）：点击项目下“... 还有 2 个”行，QuickPick 正常打开并列出该项目全部 11 条会话（占位文案“选择 opencode-wsl-vscode-sidebar 中的会话”，每项含标题、时间/运行状态、`detail` 项目路径）；按 Escape 取消后 QuickPick 关闭、无错误提示、无终端打开；再次点击并选中“Swarm 开发 v0.2.0”后新建终端“OpenCode · Swarm 开发 v0.2.0 ...”并进入 OpenCode 界面，侧栏无失败提示；`renderer.log` 在本次重载后无 `quickPickItemTooltip` 或 `command failed` 新错误，`exthost.log` 无本扩展新增错误或缺失本地化告警。
 - 版本：`package.json`、`package-lock.json` 版本升至 `0.2.2`，`test/core/manifest.test.ts` 版本期望同步更新。
 
 ## 变更记录

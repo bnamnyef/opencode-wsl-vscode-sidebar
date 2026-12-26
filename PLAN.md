@@ -1,6 +1,6 @@
 # opencode-wsl-vscode-sidebar 实施计划
 
-- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）、v0.2.1（中文界面本地化）与 v0.2.2（修复更多会话 QuickPick 未批准 API）已实现（AC-12、AC-35 待验收；v0.2.1 中文界面已验收；v0.2.2 真实界面验收待主会话执行；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
+- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）、v0.2.1（中文界面本地化）与 v0.2.2（修复更多会话 QuickPick 未批准 API）已实现（AC-12、AC-35 待验收；v0.2.1 中文界面已验收；v0.2.2 真实界面验收已完成；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
 - 日期：2026-12-27
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
@@ -510,7 +510,7 @@ opencode-wsl-vscode-sidebar/
 - 根因：`src/vscode/pickers.ts` 的 `toQuickPickItems` 在 QuickPick 项写入 `tooltip` 字段，该字段属于 VS Code 未批准的 `quickPickItemTooltip` API 提案；运行时 `showQuickPick` 校验失败抛错，被 `commands.ts` 的 `safe()` 转为 `OpenCode: command failed. Try refreshing.`。
 - 修复：移除 QuickPick 项的 `tooltip` 字段及 `localizeTooltip` 导入；QuickPick 项仅保留稳定字段 `label`、`description`、`detail`、`iconPath` 与扩展字段 `row`；树节点 tooltip 的 `localizeTooltip` 保持不变；`package.json`、`package-lock.json` 与清单测试期望版本升至 `0.2.2`。
 - 测试：新增 `test/core/pickers.test.ts`（2 个用例，使用 VS Code 桩模块加载真实适配层），先红后绿；全量 209 个测试通过。
-- 验证：`npm run check`、`check.py --git --language`、`npm run bundle` 通过；真实 Windows VS Code 界面点击 `… N more` 由主会话合并后验收。
+- 验证：`npm run check`、`check.py --git --language`、`npm run bundle`、`npm run package`（12 个条目，49.67 KB）通过；真实 Windows VS Code 安装 `0.2.2` 并 Reload Window 后点击 `… N more` 打开 QuickPick、Escape 取消无副作用、选中会话进入终端，`renderer.log` 无 `quickPickItemTooltip`/`command failed` 新错误。
 
 ## 13. v0.2.0 实施与验证记录
 
