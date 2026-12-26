@@ -1,0 +1,17 @@
+{
+  "displayName": "OpenCode WSL Sidebar",
+  "description": "Show OpenCode projects and sessions from WSL in a VS Code sidebar and open a session in a new terminal.",
+  "viewContainer.title": "OpenCode",
+  "view.projects.name": "Projects",
+  "command.openSession.title": "Open Session",
+  "command.openSessionPicker.title": "Open Session...",
+  "command.openMoreSessions.title": "Show More Sessions",
+  "command.refresh.title": "Refresh Sessions",
+  "command.retry.title": "Retry Connection",
+  "command.toggleShowAll.title": "Toggle Show All Projects",
+  "command.openTargetCurrentWindow.title": "Open Target in Current Window Terminal",
+  "command.openTargetNewWindow.title": "Connect Target in New Window",
+  "config.title": "OpenCode WSL Sidebar",
+  "config.distro.description": "WSL distribution name used for OpenCode discovery and terminals. Leave empty to use the default WSL distribution.",
+  "config.opencodePath.description": "Absolute path to the `opencode` executable inside WSL. Leave empty to resolve it once through a WSL login shell."
+}

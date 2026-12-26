@@ -21,6 +21,7 @@ import { pickGlobalSession, pickProjectSession } from "./pickers.ts"
 import type { TerminalLauncher } from "./terminal.ts"
 import { UNTRUSTED_WORKSPACE_MESSAGE } from "./terminal.ts"
 import { LAST_SESSION_KEY } from "./tree.ts"
+import { localizeMessage } from "./l10n.ts"
 
 export const COMMAND_IDS = {
   openSession: "opencodeProjects.openSession",
@@ -61,7 +62,9 @@ function fireAndForget(promise: Promise<void> | PromiseLike<void> | void): void 
 
 function warn(message: string): void {
   try {
-    void Promise.resolve(vscode.window.showWarningMessage(message)).catch(() => undefined)
+    void Promise.resolve(
+      vscode.window.showWarningMessage(localizeMessage(message)),
+    ).catch(() => undefined)
   } catch {
     // UI warnings are best-effort.
   }
@@ -69,7 +72,9 @@ function warn(message: string): void {
 
 function info(message: string): void {
   try {
-    void Promise.resolve(vscode.window.showInformationMessage(message)).catch(() => undefined)
+    void Promise.resolve(
+      vscode.window.showInformationMessage(localizeMessage(message)),
+    ).catch(() => undefined)
   } catch {
     // UI notifications are best-effort.
   }

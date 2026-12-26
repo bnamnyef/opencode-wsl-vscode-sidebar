@@ -1,5 +1,6 @@
 // @spec:target-path-actions @ac:AC-33 @ac:AC-34
 // @spec:opencode-wsl-vscode-sidebar @ac:AC-11
+// @spec:v021-localization @ac:AC-56
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
@@ -9,17 +10,21 @@ import { fileURLToPath } from "node:url"
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "..", "..")
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
   version: string
+  displayName: string
+  description: string
+  l10n?: string
   extensionKind: string[]
   capabilities: {
     untrustedWorkspaces?: { supported?: boolean }
     virtualWorkspaces?: boolean
   }
   contributes: {
-    views: Record<string, Array<{ id: string; type?: string }>>
+    views: Record<string, Array<{ id: string; name?: string; type?: string }>>
     commands: Array<{ command: string; title: string; category?: string; icon?: string }>
     menus: Record<string, Array<{ command: string; when?: string; group?: string }>>
     configuration: {
-      properties: Record<string, unknown>
+      title?: string
+      properties: Record<string, { markdownDescription?: string }>
     }
   }
 }
@@ -57,10 +62,10 @@ function listSourceFiles(dir: string): string[] {
   return result.sort()
 }
 
-test("manifest version is 0.2.0 in package.json and package-lock.json", () => {
-  assert.equal(pkg.version, "0.2.0")
-  assert.equal(lock.version, "0.2.0")
-  assert.equal(lock.packages?.[""]?.version, "0.2.0")
+test("manifest version is 0.2.1 in package.json and package-lock.json", () => {
+  assert.equal(pkg.version, "0.2.1")
+  assert.equal(lock.version, "0.2.1")
+  assert.equal(lock.packages?.[""]?.version, "0.2.1")
 })
 
 test("manifest keeps view, old commands, settings, capabilities, and adds exactly the two open target commands", () => {
@@ -83,6 +88,12 @@ test("manifest keeps view, old commands, settings, capabilities, and adds exactl
   for (const id of commandIds) {
     assert.equal(/pin|stale|recover/i.test(id), false, `unexpected later-version command ${id}`)
   }
+  for (const command of pkg.contributes.commands) {
+    assert.match(command.title, /^%[A-Za-z0-9.]+%$/, command.command)
+  }
+  assert.match(pkg.displayName, /^%displayName%$/)
+  assert.match(pkg.description, /^%description%$/)
+  assert.match(pkg.contributes.configuration.title ?? "", /^%config\.title%$/)
 
   const current = pkg.contributes.commands.find(
     (command) => command.command === "opencodeProjects.openTargetCurrentWindow",
@@ -101,6 +112,57 @@ test("manifest keeps view, old commands, settings, capabilities, and adds exactl
     Object.keys(pkg.contributes.configuration.properties).sort(),
     ["opencodeProjects.distro", "opencodeProjects.opencodePath"],
   )
+  for (const property of Object.values(pkg.contributes.configuration.properties)) {
+    assert.match(property.markdownDescription ?? "", /^%[A-Za-z0-9.]+%$/)
+  }
+})
+
+test("localization resources provide complete English and Chinese manifest and runtime bundles", () => {
+  assert.equal(pkg.l10n, "./l10n")
+  const source = readFileSync(join(root, "package.json"), "utf8")
+  const placeholders = [...new Set([...source.matchAll(/%([A-Za-z0-9.]+)%/g)].map((m) => m[1]))]
+  assert.ok(placeholders.length >= 14)
+  const nlsEn = JSON.parse(readFileSync(join(root, "package.nls.json"), "utf8")) as Record<string, unknown>
+  const nlsZh = JSON.parse(readFileSync(join(root, "package.nls.zh-cn.json"), "utf8")) as Record<string, unknown>
+  assert.deepEqual(Object.keys(nlsEn).sort(), Object.keys(nlsZh).sort())
+  for (const key of placeholders) {
+    assert.equal(typeof nlsEn[key], "string", `package.nls.json missing ${key}`)
+    assert.equal(typeof nlsZh[key], "string", `package.nls.zh-cn.json missing ${key}`)
+    assert.ok((nlsZh[key] as string).length > 0, key)
+  }
+  for (const key of [
+    "displayName",
+    "description",
+    "view.projects.name",
+    "command.openTargetCurrentWindow.title",
+    "command.openTargetNewWindow.title",
+    "config.distro.description",
+  ]) {
+    assert.notEqual(nlsZh[key], nlsEn[key], `expected Chinese translation for ${key}`)
+  }
+  assert.equal(pkg.contributes.views.opencodeProjects?.[0]?.name, "%view.projects.name%")
+
+  const l10nEn = JSON.parse(readFileSync(join(root, "l10n/bundle.l10n.json"), "utf8")) as Record<string, unknown>
+  const l10nZh = JSON.parse(readFileSync(join(root, "l10n/bundle.l10n.zh-cn.json"), "utf8")) as Record<string, unknown>
+  assert.deepEqual(Object.keys(l10nEn).sort(), Object.keys(l10nZh).sort())
+  for (const key of Object.keys(l10nZh)) {
+    assert.equal(typeof l10nZh[key], "string")
+    assert.ok((l10nZh[key] as string).length > 0, key)
+  }
+  for (const key of [
+    "No recent sessions",
+    "Show all {0} projects",
+    "OpenCode: invalid project.",
+  ]) {
+    assert.notEqual(l10nZh[key], l10nEn[key], `expected Chinese translation for ${key}`)
+  }
+  assert.equal(existsSync(join(root, "src/vscode/l10n.ts")), true)
+  assert.match(readSource("src/vscode/l10n.ts"), /vscode\.l10n/)
+  assert.match(readSource("src/vscode/tree.ts"), /localizeTreeLabel|localizeTooltip/)
+  assert.match(readSource("src/vscode/pickers.ts"), /localizeTooltip|t\(/)
+  assert.match(readSource("src/vscode/commands.ts"), /localizeMessage/)
+  assert.match(readSource("src/vscode/directory-targets.ts"), /localizeMessage/)
+  assert.match(readSource("src/vscode/terminal.ts"), /localizeMessage/)
 })
 
 test("manifest hides new commands from the palette and wires inline and context menus for the frozen contextValue regex", () => {

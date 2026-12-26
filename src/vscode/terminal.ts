@@ -10,6 +10,7 @@ import * as os from "node:os"
 import * as vscode from "vscode"
 import type { LaunchSpec } from "../core/launch.ts"
 import { DiscoveryError, resolveWslExecutable } from "../core/wsl.ts"
+import { localizeMessage } from "./l10n.ts"
 
 export const UNTRUSTED_WORKSPACE_MESSAGE =
   "OpenCode: workspace is not trusted; terminal launch is disabled."
@@ -40,7 +41,7 @@ export type TerminalLauncherOptions = {
 function showUntrustedWarning(): void {
   try {
     void Promise.resolve(
-      vscode.window.showWarningMessage(UNTRUSTED_WORKSPACE_MESSAGE),
+      vscode.window.showWarningMessage(localizeMessage(UNTRUSTED_WORKSPACE_MESSAGE)),
     ).catch(() => undefined)
   } catch {
     // UI warnings are best-effort.

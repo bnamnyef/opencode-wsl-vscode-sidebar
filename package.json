@@ -1,8 +1,8 @@
 {
   "name": "opencode-wsl-vscode-sidebar",
-  "displayName": "OpenCode WSL Sidebar",
-  "description": "Show OpenCode projects and sessions from WSL in a VS Code sidebar and open a session in a new terminal.",
-  "version": "0.2.0",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.2.1",
   "publisher": "lobmag",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
@@ -30,6 +30,7 @@
     "virtualWorkspaces": false
   },
   "main": "./dist/extension.js",
+  "l10n": "./l10n",
   "activationEvents": [
     "onView:opencodeProjects.projects"
   ],
@@ -38,7 +39,7 @@
       "activitybar": [
         {
           "id": "opencodeProjects",
-          "title": "OpenCode",
+          "title": "%viewContainer.title%",
           "icon": "media/opencode.svg"
         }
       ]
@@ -47,7 +48,7 @@
       "opencodeProjects": [
         {
           "id": "opencodeProjects.projects",
-          "name": "Projects",
+          "name": "%view.projects.name%",
           "type": "tree"
         }
       ]
@@ -55,45 +56,45 @@
     "commands": [
       {
         "command": "opencodeProjects.openSession",
-        "title": "Open Session",
+        "title": "%command.openSession.title%",
         "category": "OpenCode"
       },
       {
         "command": "opencodeProjects.openSessionPicker",
-        "title": "Open Session...",
+        "title": "%command.openSessionPicker.title%",
         "category": "OpenCode",
         "icon": "$(search)"
       },
       {
         "command": "opencodeProjects.openMoreSessions",
-        "title": "Show More Sessions",
+        "title": "%command.openMoreSessions.title%",
         "category": "OpenCode"
       },
       {
         "command": "opencodeProjects.refresh",
-        "title": "Refresh Sessions",
+        "title": "%command.refresh.title%",
         "category": "OpenCode",
         "icon": "$(refresh)"
       },
       {
         "command": "opencodeProjects.retry",
-        "title": "Retry Connection",
+        "title": "%command.retry.title%",
         "category": "OpenCode"
       },
       {
         "command": "opencodeProjects.toggleShowAll",
-        "title": "Toggle Show All Projects",
+        "title": "%command.toggleShowAll.title%",
         "category": "OpenCode"
       },
       {
         "command": "opencodeProjects.openTargetCurrentWindow",
-        "title": "Open Target in Current Window Terminal",
+        "title": "%command.openTargetCurrentWindow.title%",
         "category": "OpenCode",
         "icon": "$(terminal)"
       },
       {
         "command": "opencodeProjects.openTargetNewWindow",
-        "title": "Connect Target in New Window",
+        "title": "%command.openTargetNewWindow.title%",
         "category": "OpenCode",
         "icon": "$(link-external)"
       }
@@ -153,17 +154,17 @@
       ]
     },
     "configuration": {
-      "title": "OpenCode WSL Sidebar",
+      "title": "%config.title%",
       "properties": {
         "opencodeProjects.distro": {
           "type": "string",
           "default": "",
-          "markdownDescription": "WSL distribution name used for OpenCode discovery and terminals. Leave empty to use the default WSL distribution."
+          "markdownDescription": "%config.distro.description%"
         },
         "opencodeProjects.opencodePath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Absolute path to the `opencode` executable inside WSL. Leave empty to resolve it once through a WSL login shell."
+          "markdownDescription": "%config.opencodePath.description%"
         }
       }
     }

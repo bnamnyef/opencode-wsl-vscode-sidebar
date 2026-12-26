@@ -10,6 +10,7 @@ import {
   type QuickPickIconKind,
   type QuickPickRow,
 } from "../core/presenter.ts"
+import { localizeTooltip, t } from "./l10n.ts"
 
 export type SessionQuickPickItem = vscode.QuickPickItem & {
   row: QuickPickRow
@@ -33,10 +34,10 @@ function quickPickIcon(kind: QuickPickIconKind): vscode.ThemeIcon {
 export function toQuickPickItems(rows: readonly QuickPickRow[]): SessionQuickPickItem[] {
   return rows.map((row) => ({
     label: row.label,
-    description: row.description,
+    description: row.description.replace(/ · Running$/, ` · ${t("Running")}`),
     detail: row.detail,
     iconPath: quickPickIcon(row.icon),
-    tooltip: row.tooltip,
+    tooltip: localizeTooltip(row.tooltip),
     row,
   }))
 }
@@ -62,7 +63,7 @@ export async function pickGlobalSession(
 ): Promise<PickerSelection> {
   if (!snapshot) return { kind: "unavailable" }
   const rows = buildGlobalPickerRows({ snapshot, now })
-  return showPicker(rows, "Select an OpenCode session")
+  return showPicker(rows, t("Select an OpenCode session"))
 }
 
 /** Show the QuickPick for every session in one canonical project; returns the selection only. */
@@ -75,7 +76,7 @@ export async function pickProjectSession(
   const rows = buildProjectPickerRows({ snapshot, projectKey, now })
   const projectName = rows[0]?.projectName
   const placeHolder = projectName
-    ? `Select a session in ${projectName}`
-    : "Select a session in this project"
+    ? t("Select a session in {0}", projectName)
+    : t("Select a session in this project")
   return showPicker(rows, placeHolder)
 }

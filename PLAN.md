@@ -1,6 +1,6 @@
 # opencode-wsl-vscode-sidebar 实施计划
 
-- 状态：v0.1.0 与 v0.2.0（路径分类与悬停快捷动作）已实现（AC-12 与 AC-35 待真实 Windows 手工验收；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
+- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）与 v0.2.1（中文界面本地化）已实现（AC-12、AC-35 与 v0.2.1 手工界面项待验收；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
 - 日期：2026-12-27
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
@@ -497,6 +497,12 @@ opencode-wsl-vscode-sidebar/
 - 参考审阅（`_ref/` 10 个候选插件，3 个子代理各自全量审阅）采纳项：BiDi/不可见字符清洗、id/标题上限、离线不信 running、项目展开幂等、分页短页/空页终止与 cursor-only 续页、`service.json` 与 `/api/info` 的版本/pid 校验、`discover(true)` 取代旧 in-flight、SSE 以 `server.connected` 确认订阅、预检 offline 触发重新发现、`opencode` 可执行性验证、受信任工作区检查、dispose 清空凭据、补 `LICENSE`、`.vscodeignore` 排除 `_ref/**`、`.swarm/**`、`.worktrees/**`、`_history/**`、`docs/**`、`PLAN.md` 与 `QUESTIONS.md` 等。
 - 参考审阅未采纳项：乐观 running/事件 stamp、持久化离线快照、终端复用/回执、double-read 稳定性、lazy tooltip、`sendText` 字符串启动、按终端名复用、旧协议/全量 SSE、自起服务等；理由是与当前“原生树 + 点击新终端”的目标无关或会引入更大风险。
 - 参考实现未复制任何代码；`variants/` 已归档到 `.swarm/archive/variants-20261226.tar.gz`，保留为历史 swarm 记录，不进入仓库根或 VSIX。
+
+## 13.1 v0.2.1 实施与验证记录（中文界面本地化）
+
+- 规格：新增 `docs/specs/v021-localization.md`（AC-56）。
+- 实现：`package.json` 版本 `0.2.1`、清单文案改用 `%key%` 占位符并声明 `"l10n": "./l10n"`；新增 `package.nls.json`/`package.nls.zh-cn.json`、`l10n/bundle.l10n.json`/`l10n/bundle.l10n.zh-cn.json` 与 `src/vscode/l10n.ts`；tree/pickers/commands/directory-targets/terminal 接入本地化辅助函数，动态会话标题与路径不进入翻译查找。
+- 验证：`npm run check` 通过（207/207）；`check.py --git --language` 0 error / 0 warning；`npm run bundle`、`npm run package` 通过，VSIX 包含 `package.nls*.json` 与 `l10n/bundle.l10n*.json`；真实 Windows VS Code 中文界面待/经界面自动化核对。
 
 ## 13. v0.2.0 实施与验证记录
 

@@ -24,6 +24,7 @@ import {
   type TreeView,
 } from "../core/presenter.ts"
 import type { Coordinator } from "../core/coordinator.ts"
+import { localizeTreeLabel, localizeTooltip } from "./l10n.ts"
 
 export const TREE_VIEW_ID = "opencodeProjects.projects"
 export const PREFS_STORAGE_KEY = "opencodeProjects.prefs"
@@ -241,10 +242,10 @@ export class ProjectsTreeController
         : vscode.TreeItemCollapsibleState.Collapsed
     }
 
-    const item = new vscode.TreeItem(row.label, collapsibleState)
+    const item = new vscode.TreeItem(localizeTreeLabel(row.label), collapsibleState)
     item.id = element.id
     if (row.description !== undefined) item.description = row.description
-    item.tooltip = row.tooltip
+    item.tooltip = localizeTooltip(row.tooltip)
     item.iconPath = iconFor(row.icon)
     if (row.kind === "project" || row.kind === "session") {
       item.contextValue = row.contextValue

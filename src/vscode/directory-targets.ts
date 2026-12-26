@@ -26,6 +26,7 @@ import {
   parseTildeExpandOutput,
 } from "../core/paths.ts"
 import { resolveWslExecutable } from "../core/wsl.ts"
+import { localizeMessage } from "./l10n.ts"
 
 const REMOTE_WSL_EXTENSION_ID = "ms-vscode-remote.remote-wsl"
 const CONFIG_SECTION = "opencodeProjects"
@@ -43,7 +44,9 @@ export type DirectoryTargetPortOptions = {
 
 function showWarningSafe(message: string): void {
   try {
-    void Promise.resolve(vscode.window.showWarningMessage(message)).catch(() => undefined)
+    void Promise.resolve(
+      vscode.window.showWarningMessage(localizeMessage(message)),
+    ).catch(() => undefined)
   } catch {
     // UI warnings are best-effort.
   }
