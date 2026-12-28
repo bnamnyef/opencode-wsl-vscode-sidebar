@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * tools/ui-remaining runner — 阶段 3：测试 1「空区占位行」+ 测试 2「离线/降级不清理」+ 测试 3「stale 行右键菜单」。
+ * tools/ui-remaining runner — 阶段 4：测试 1「空区占位行」+ 测试 2「离线/降级不清理」+ 测试 3「stale 行右键菜单」+ 测试 4「点击会话启动终端」。
  *
- * Flow (stage 1 + stage 2 + stage 3):
+ * Flow (stage 1 + stage 2 + stage 3 + stage 4):
  *   isolated VS Code profile/extensions in Windows Temp
  *   + mock OpenCode service on 127.0.0.1:49831
  *   + install release/opencode-wsl-vscode-sidebar.vsix via Windows code.cmd
@@ -20,9 +20,13 @@
  *             row via CDP, select the unique "Remove Stale Pin" menu item
  *             with {ENTER} (fallback {DOWN}{ENTER}), assert DB pins become
  *             empty and stale rows disappear; save 05-stale-removed.png
- *   + finally close only the isolated window, stop mock, kill stub
+ *   + test 4: in the same live window, clear terminal-marker.log, expand
+ *             ui-fixture if needed, click the "UI fixture session" row via
+ *             CDP, poll terminal-marker.log for "--session <id>" and poll
+ *             isolated profile workspaceStorage/<hash>/state.vscdb for
+ *             lastSessionID === <id>; save 06-session-terminal.png
+ *   + finally close only the isolated window, stop mock, kill and verify stub
  *
- * Test 4 (session click -> terminal) is not implemented in this stage.
  * P1 does not run the GUI; the aggregator runs this script serially.
  * Node 24+ is required (global fetch/WebSocket + node:sqlite).
  */
@@ -58,6 +62,9 @@ const PREFS_STORAGE_KEY = "opencodeProjects.prefs"
 const PINS_STORAGE_KEY = "opencodeProjects.pins"
 const STALE_PROJECT_KEY = "/mnt/d/__stale_ui_fixture__"
 const STALE_SESSION_ID = "ses_stalefixture000000000001"
+const FIXTURE_PROJECT_NAME = "ui-fixture"
+const FIXTURE_SESSION_TITLE = "UI fixture session"
+const FIXTURE_SESSION_ID = "ses_uiremain0000000000000001"
 const STALE_PROJECT_LABEL_RE = /失效的置顶项目|Stale pinned project/i
 const STALE_SESSION_LABEL_RE = /失效的置顶会话|Stale pinned session/i
 const OFFLINE_LABEL_RE = /已离线|Offline|OpenCode 不可用|OpenCode unavailable/i
@@ -373,6 +380,88 @@ function isStaleProjectRowText(text) {
   return text.includes(STALE_PROJECT_KEY) || STALE_PROJECT_LABEL_RE.test(text)
 }
 
+function listWorkspaceStateDbs() {
+  const roots = [
+    path.join(PROFILE_WSL, "User", "workspaceStorage"),
+    path.join(PROFILE_WSL, "workspaceStorage"),
+  ]
+  const found = new Set()
+  for (const root of roots) {
+    if (!fs.existsSync(root)) continue
+    let entries
+    try {
+      entries = fs.readdirSync(root, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const dbPath = path.join(root, entry.name, "state.vscdb")
+      if (fs.existsSync(dbPath)) found.add(dbPath)
+    }
+  }
+  return [...found]
+}
+
+function readWorkspaceExtensionMemento(dbPath) {
+  return withSqliteRetry("read workspaceState", () => {
+    const db = new DatabaseSync(dbPath, { readOnly: true })
+    try {
+      db.exec("PRAGMA busy_timeout = 5000")
+      const hasTable = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ItemTable'")
+        .get()
+      if (!hasTable) return {}
+      const row = db
+        .prepare("SELECT value FROM ItemTable WHERE key = ?")
+        .get(EXTENSION_STORAGE_KEY)
+      if (!row || row.value === undefined || row.value === null) return {}
+      return parseMementoObject(decodeMementoText(row.value))
+    } finally {
+      db.close()
+    }
+  })
+}
+
+function readWorkspaceSessionEntries() {
+  const entries = []
+  for (const dbPath of listWorkspaceStateDbs()) {
+    try {
+      entries.push({ dbPath, state: readWorkspaceExtensionMemento(dbPath), error: null })
+    } catch (error) {
+      try {
+        entries.push({ dbPath, state: readExtensionMemento(dbPath), error: null })
+      } catch (fallbackError) {
+        entries.push({
+          dbPath,
+          state: {},
+          error:
+            fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
+        })
+      }
+    }
+  }
+  return entries
+}
+
+function findWorkspaceLastSession() {
+  const entries = readWorkspaceSessionEntries()
+  const match = entries.find(
+    (entry) => entry.state && entry.state.lastSessionID === FIXTURE_SESSION_ID,
+  )
+  return { found: Boolean(match), entries, match: match || null }
+}
+
+function readTerminalMarkerText() {
+  try {
+    return fs.existsSync(TERMINAL_MARKER_LOG)
+      ? fs.readFileSync(TERMINAL_MARKER_LOG, "utf8")
+      : null
+  } catch {
+    return null
+  }
+}
+
 async function prepare() {
   if (!WIN_TEMP_WSL_NORM) {
     throw new Error(`Could not map Windows temp path to WSL: ${WIN_TEMP_WIN}`)
@@ -389,10 +478,12 @@ async function prepare() {
     "03-offline-hidden.png",
     "04-recovered.png",
     "05-stale-removed.png",
+    "06-session-terminal.png",
     "failure-test1.png",
     "failure-test2.png",
     "failure-test3.png",
     "failure-test3-screen.png",
+    "failure-test4.png",
   ]) {
     fs.rmSync(path.join(EVIDENCE_DIR, name), { force: true })
   }
@@ -1065,7 +1156,7 @@ async function hoverAndClickRow(predicate, label) {
   // Re-read coordinates after hover in case Monaco re-laid out the row.
   const after = await cdp.getRows()
   const fresh = after.find((row) => predicate(row.text)) || initial
-  log(`[test2] clicking ${label}: ${fresh.text.slice(0, 160)}`)
+  log(`[ui] clicking ${label}: ${fresh.text.slice(0, 160)}`)
   await dispatchClick(cdp, fresh.x, fresh.y, "left")
   return true
 }
@@ -1377,6 +1468,107 @@ async function runTest3() {
   log(`PASS ${activeTestName}: screenshot=${removedShot} method=${method}`)
 }
 
+async function hasFixtureSessionRow() {
+  const rows = await cdp.getRows()
+  return rows.some((row) => row.text.includes(FIXTURE_SESSION_TITLE))
+}
+
+async function expandFixtureProjectIfNeeded() {
+  if (await hasFixtureSessionRow()) {
+    log("[test4] fixture session row already visible; project already expanded")
+    return
+  }
+  log(`[test4] fixture session row hidden; expanding project "${FIXTURE_PROJECT_NAME}"`)
+  const clicked = await hoverAndClickRow(
+    (text) => text.includes(FIXTURE_PROJECT_NAME) && !text.includes(FIXTURE_SESSION_TITLE),
+    `project row ${FIXTURE_PROJECT_NAME}`,
+  )
+  if (!clicked) {
+    const rows = await cdp.getRows()
+    throw new Error(
+      `Project row ${FIXTURE_PROJECT_NAME} not found; rows=${JSON.stringify(rows.slice(0, 20))}`,
+    )
+  }
+  try {
+    await waitFor(
+      "test 4 session row visible after expanding project",
+      15000,
+      async () => (await hasFixtureSessionRow()) ? true : false,
+      300,
+    )
+  } catch (error) {
+    log(`[test4] session row still hidden after first project click; retrying once: ${error.message}`)
+    const retryClicked = await hoverAndClickRow(
+      (text) => text.includes(FIXTURE_PROJECT_NAME) && !text.includes(FIXTURE_SESSION_TITLE),
+      `project row ${FIXTURE_PROJECT_NAME} (retry)`,
+    )
+    if (!retryClicked) throw error
+    await waitFor(
+      "test 4 session row visible after retry expanding project",
+      10000,
+      async () => (await hasFixtureSessionRow()) ? true : false,
+      300,
+    )
+  }
+}
+
+async function runTest4() {
+  activeTestName = "test4 点击会话启动终端"
+  activeTestSlug = "test4"
+  log("--- test4: 点击会话启动终端主行为 ---")
+
+  fs.rmSync(TERMINAL_MARKER_LOG, { force: true })
+  log(`[test4] cleared terminal marker log: ${TERMINAL_MARKER_LOG}`)
+
+  await expandFixtureProjectIfNeeded()
+
+  const clickedSession = await hoverAndClickRow(
+    (text) => text.includes(FIXTURE_SESSION_TITLE),
+    `session row ${FIXTURE_SESSION_TITLE}`,
+  )
+  if (!clickedSession) {
+    const rows = await cdp.getRows()
+    throw new Error(
+      `Session row ${FIXTURE_SESSION_TITLE} not found before click; rows=${JSON.stringify(rows.slice(0, 20))}`,
+    )
+  }
+  log("[test4] clicked session row; waiting for terminal stub marker and workspaceStorage lastSessionID")
+
+  const markerText = await waitFor(
+    `test 4 terminal marker containing --session ${FIXTURE_SESSION_ID}`,
+    30000,
+    async () => {
+      const text = readTerminalMarkerText()
+      return text && text.includes(`--session ${FIXTURE_SESSION_ID}`) ? text : false
+    },
+    300,
+  )
+  log(`[test4] terminal marker matched: ${markerText.trim().slice(0, 300)}`)
+
+  const workspaceResult = await waitFor(
+    `test 4 workspaceStorage lastSessionID === ${FIXTURE_SESSION_ID}`,
+    30000,
+    async () => {
+      const result = findWorkspaceLastSession()
+      return result.found ? result : false
+    },
+    300,
+  )
+  log(
+    `[test4] workspaceStorage lastSessionID matched in: ${workspaceResult.match ? workspaceResult.match.dbPath : "(none)"}`,
+  )
+
+  // Allow the terminal panel to render the stub fixture line before screenshot.
+  await sleep(1200)
+  const shot = await captureScreenshot(cdp, "06-session-terminal.png")
+  results.push({
+    name: activeTestName,
+    status: "PASS",
+    detail: `点击会话行创建终端（marker 含 --session ${FIXTURE_SESSION_ID}），workspaceStorage 记录 lastSessionID；screenshot=06-session-terminal.png`,
+  })
+  log(`PASS ${activeTestName}: screenshot=${shot}`)
+}
+
 async function runSuite() {
   if (!fs.existsSync(VSIX_SOURCE)) {
     throw new Error(
@@ -1422,6 +1614,7 @@ async function runSuite() {
   await runTest1()
   await runTest2()
   await runTest3()
+  await runTest4()
 }
 
 async function captureFailureDiagnostics() {
@@ -1443,6 +1636,17 @@ async function captureFailureDiagnostics() {
       console.error(`failure full-screen screenshot: ${screenShot}`)
     } catch (error) {
       console.error(`failure full-screen screenshot unavailable: ${error.message}`)
+    }
+  }
+  if (activeTestSlug === "test4") {
+    const markerText = readTerminalMarkerText()
+    console.error(`--- test4 terminal marker (${TERMINAL_MARKER_LOG}) ---`)
+    console.error(markerText === null ? "(missing)" : markerText.slice(-2000))
+    console.error("--- test4 workspaceStorage extension maps ---")
+    try {
+      console.error(JSON.stringify(readWorkspaceSessionEntries(), null, 2))
+    } catch (error) {
+      console.error(`workspaceStorage read failed: ${error.message}`)
     }
   }
   if (!cdp) return
@@ -1490,18 +1694,33 @@ async function cleanup() {
   } catch (error) {
     log(`[cleanup] stop mock failed: ${error.message}`)
   }
+  const stubPattern = "/tmp/opencode/ui-remaining/fake-opencode.sh"
   try {
-    const res = spawnSync("pkill", ["-f", "/tmp/opencode/ui-remaining/fake-opencode.sh"], {
-      stdio: "ignore",
-    })
+    const res = spawnSync("pkill", ["-f", stubPattern], { stdio: "ignore" })
     if (res.status === 0) log("[cleanup] terminated fake-opencode.sh stub")
-  } catch {
-    // ignore
+    try {
+      await waitFor(
+        "fake-opencode.sh stub process exit",
+        3000,
+        async () => {
+          const check = spawnSync("pgrep", ["-f", stubPattern], { encoding: "utf8" })
+          return check.status !== 0
+        },
+        150,
+      )
+      log("[cleanup] confirmed no fake-opencode.sh stub process remains")
+    } catch (error) {
+      log(`[cleanup] stub still present after SIGTERM; sending SIGKILL: ${error.message}`)
+      const killRes = spawnSync("pkill", ["-KILL", "-f", stubPattern], { stdio: "ignore" })
+      log(`[cleanup] SIGKILL fake-opencode.sh status=${killRes.status}`)
+    }
+  } catch (error) {
+    log(`[cleanup] stub cleanup failed: ${error.message}`)
   }
 }
 
 function printSummary() {
-  console.log("=== PASS/FAIL summary (阶段 3：测试 1 空区占位行 + 测试 2 离线/降级不清理 + 测试 3 stale 行右键菜单) ===")
+  console.log("=== PASS/FAIL summary (阶段 4：测试 1 空区占位行 + 测试 2 离线/降级不清理 + 测试 3 stale 行右键菜单 + 测试 4 点击会话启动终端) ===")
   if (results.length === 0) {
     console.log("SKIP no test executed")
   }
@@ -1509,8 +1728,8 @@ function printSummary() {
     console.log(`${result.status} ${result.name}: ${result.detail}`)
   }
   const passed = results.filter((result) => result.status === "PASS").length
-  const allPass = results.length === 3 && passed === 3
-  console.log(`RESULT: ${allPass ? "PASS (3/3)" : "FAIL"}`)
+  const allPass = results.length === 4 && passed === 4
+  console.log(`RESULT: ${allPass ? "PASS (4/4)" : "FAIL"}`)
   console.log(`EVIDENCE: ${EVIDENCE_DIR}`)
 }
 
