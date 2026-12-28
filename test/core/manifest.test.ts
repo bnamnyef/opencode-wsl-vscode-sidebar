@@ -310,19 +310,40 @@ test("required core and adapter modules exist and tree exposes contextValue with
 })
 
 test("v0.3.0 adapter injects pins storage, renders sections/stale rows, and never auto-prunes on render", () => {
-  const treeSource = readSource("src/vscode/tree.ts")
+  assert.equal(existsSync(join(root, "src/vscode/pins-store.ts")), true)
+  assert.equal(existsSync(join(root, "test/core/pins-store.test.ts")), true)
+  const pinsStoreSource = readSource("src/vscode/pins-store.ts")
   for (const expected of [
-    "createPinsStore",
     "PINS_STORAGE_KEY",
     "parsePins",
     "serializePins",
+    "globalState.update",
+    "catch",
+    "never prunes",
+  ]) {
+    assert.equal(
+      pinsStoreSource.includes(expected),
+      true,
+      `pins-store.ts missing ${expected}`,
+    )
+  }
+  assert.equal(pinsStoreSource.includes("pruneStalePins"), false)
+  assert.equal(/import\s+(?!type\b)(?:[^"'\n]*\s+from\s+)?["']vscode["']/.test(pinsStoreSource), false)
+  assert.equal(/require\s*\(\s*["']vscode["']\s*\)/.test(pinsStoreSource), false)
+  assert.match(pinsStoreSource, /import type \* as vscode/)
+
+  const treeSource = readSource("src/vscode/tree.ts")
+  for (const expected of [
+    "pins: this.pins.read()",
     "row.kind === \"section\"",
     "row.kind === \"stalePin\"",
+    "row.kind !== \"project\" && row.kind !== \"section\"",
   ]) {
     assert.equal(treeSource.includes(expected), true, `tree missing ${expected}`)
   }
   // Tree may read pins via the injected store but must not call prune/write on render.
   assert.equal(treeSource.includes("pruneStalePins"), false)
+  assert.equal(treeSource.includes("createPinsStore"), false)
   assert.equal(/\.pins\.write\(/.test(treeSource), false)
 
   assert.equal(existsSync(join(root, "src/core/pin-commands.ts")), true)

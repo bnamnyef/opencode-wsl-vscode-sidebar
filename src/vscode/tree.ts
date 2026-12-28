@@ -17,12 +17,6 @@ import {
   toggleShowAll as toggleShowAllPrefs,
 } from "../core/prefs.ts"
 import {
-  PINS_STORAGE_KEY,
-  parsePins,
-  serializePins,
-  type Pins,
-} from "../core/pins.ts"
-import {
   buildTreeView,
   type RowAction,
   type TreeIconKind,
@@ -30,6 +24,7 @@ import {
   type TreeView,
 } from "../core/presenter.ts"
 import type { Coordinator } from "../core/coordinator.ts"
+import type { PinsStore } from "./pins-store.ts"
 import {
   localizeDescription,
   localizeMessage,
@@ -47,35 +42,6 @@ export type TreeNode = {
   row: TreeRow
   parent?: TreeNode
   children: TreeNode[]
-}
-
-/** Thin injected pins storage over `globalState` (`opencodeProjects.pins`). */
-export type PinsStore = {
-  read(): Pins
-  write(pins: Pins): Promise<void>
-}
-
-/**
- * Build the pins store from a Memento-shaped `globalState`. Missing or
- * malformed data reads as empty pins; reading never prunes or writes state.
- */
-export function createPinsStore(
-  globalState: Pick<vscode.Memento, "get" | "update">,
-): PinsStore {
-  return {
-    read(): Pins {
-      try {
-        return parsePins(globalState.get(PINS_STORAGE_KEY))
-      } catch {
-        return parsePins(undefined)
-      }
-    },
-    async write(pins: Pins): Promise<void> {
-      await Promise.resolve(
-        globalState.update(PINS_STORAGE_KEY, serializePins(pins)),
-      )
-    },
-  }
 }
 
 export type TreeControllerHost = {
@@ -312,8 +278,8 @@ export class ProjectsTreeController
       item.contextValue = row.contextValue
     }
 
-    // Project rows deliberately rely on native disclosure and never get a command.
-    if (row.kind !== "project") {
+    // Project and section rows rely on native disclosure and never get a command.
+    if (row.kind !== "project" && row.kind !== "section") {
       const command = commandFor(row.action, row.label)
       if (command !== undefined) item.command = command
     }

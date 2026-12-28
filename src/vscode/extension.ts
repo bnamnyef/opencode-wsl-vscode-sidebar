@@ -14,7 +14,8 @@ import {
 import { registerCommands } from "./commands.ts"
 import { createDirectoryTargetPorts } from "./directory-targets.ts"
 import { createTerminalLauncher } from "./terminal.ts"
-import { createPinsStore, ProjectsTreeController } from "./tree.ts"
+import { createPinsStore } from "./pins-store.ts"
+import { ProjectsTreeController } from "./tree.ts"
 
 const CONFIG_SECTION = "opencodeProjects"
 

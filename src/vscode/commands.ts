@@ -26,7 +26,7 @@ import { pickGlobalSession, pickProjectSession } from "./pickers.ts"
 import type { TerminalLauncher } from "./terminal.ts"
 import { UNTRUSTED_WORKSPACE_MESSAGE } from "./terminal.ts"
 import { LAST_SESSION_KEY } from "./tree.ts"
-import type { PinsStore } from "./tree.ts"
+import type { PinsStore } from "./pins-store.ts"
 import { localizeMessage } from "./l10n.ts"
 
 export const COMMAND_IDS = {
