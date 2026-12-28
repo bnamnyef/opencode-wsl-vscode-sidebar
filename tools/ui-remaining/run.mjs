@@ -1,0 +1,904 @@
+#!/usr/bin/env node
+/**
+ * tools/ui-remaining runner — 阶段 1：仅测试 1「空区占位行」。
+ *
+ * Flow (stage 1):
+ *   isolated VS Code profile/extensions in Windows Temp
+ *   + mock OpenCode service on 127.0.0.1:49831
+ *   + install release/opencode-wsl-vscode-sidebar.vsix via Windows code.cmd
+ *   + launch isolated WSL remote window with CDP port
+ *   + open OpenCode view via activity bar / command palette
+ *   + CDP assert Windows placeholder + ui-fixture project, no WSL placeholder
+ *   + save evidence/01-empty-section.png
+ *   + finally close only the isolated window, stop mock, kill stub
+ *
+ * P1 does not run the GUI; the aggregator runs this script serially.
+ * Node 24+ is required (global fetch/WebSocket + node:sqlite available for
+ * later stages; stage 1 uses only built-in modules).
+ */
+import fs from "node:fs"
+import path from "node:path"
+import net from "node:net"
+import { spawn, spawnSync, execFileSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
+import { Buffer } from "node:buffer"
+
+const TOOLS_DIR = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(TOOLS_DIR, "..", "..")
+const TMP_ROOT = "/tmp/opencode/ui-remaining"
+const WORKSPACE = process.env.UI_REMAINING_WORKSPACE || `${TMP_ROOT}/ui-remaining-workspace`
+const FAKE_OPENCODE = `${TMP_ROOT}/fake-opencode.sh`
+const TERMINAL_MARKER_LOG = `${TMP_ROOT}/terminal-marker.log`
+const STATE_DIR = process.env.UI_REMAINING_STATE_DIR || `${TMP_ROOT}/state`
+const SERVICE_JSON = `${STATE_DIR}/opencode/service.json`
+const EVIDENCE_DIR = `${TMP_ROOT}/evidence`
+const OPENCODE_PORT = Number(process.env.UI_REMAINING_OPENCODE_PORT || "49831")
+const CDP_PORT = Number(process.env.UI_REMAINING_CDP_PORT || "9333")
+const DISTRO = process.env.UI_REMAINING_DISTRO || "WSLU2404"
+const TITLE_SUBSTR = process.env.UI_REMAINING_TITLE || path.posix.basename(WORKSPACE)
+const VSIX_SOURCE =
+  process.env.UI_REMAINING_VSIX ||
+  path.join(REPO_ROOT, "release", "opencode-wsl-vscode-sidebar.vsix")
+const CODE_EXE = process.env.UI_REMAINING_CODE_EXE || ""
+const CODE_CMD = process.env.UI_REMAINING_CODE_CMD || ""
+
+const WIN_TEMP_WIN = process.env.UI_REMAINING_WIN_TEMP || "C:\\Users\\admin\\AppData\\Local\\Temp"
+let WIN_TEMP_WSL = process.env.UI_REMAINING_WIN_TEMP_WSL || ""
+if (!WIN_TEMP_WSL) {
+  try {
+    WIN_TEMP_WSL = execFileSync("wslpath", ["-u", WIN_TEMP_WIN], { encoding: "utf8" }).trim()
+  } catch {
+    // fall back below
+  }
+  if (!WIN_TEMP_WSL) {
+    const match = /^([A-Za-z]):\\(.*)$/.exec(WIN_TEMP_WIN)
+    if (match) {
+      WIN_TEMP_WSL = `/mnt/${match[1].toLowerCase()}/${match[2].replace(/\\/g, "/")}`
+    }
+  }
+}
+
+const PROFILE_WIN = path.win32.join(WIN_TEMP_WIN, "ui-remaining-profile")
+const EXT_WIN = path.win32.join(WIN_TEMP_WIN, "ui-remaining-ext")
+const TOOLS_WIN_DIR = path.win32.join(WIN_TEMP_WIN, "ui-remaining-tools")
+const WIN_PS1_WIN = path.win32.join(TOOLS_WIN_DIR, "win.ps1")
+const VSIX_WIN = path.win32.join(TOOLS_WIN_DIR, "opencode-wsl-vscode-sidebar.vsix")
+
+const WIN_TEMP_WSL_NORM = WIN_TEMP_WSL.replace(/\\/g, "/")
+const PROFILE_WSL = path.posix.join(WIN_TEMP_WSL_NORM, "ui-remaining-profile")
+const EXT_WSL = path.posix.join(WIN_TEMP_WSL_NORM, "ui-remaining-ext")
+const TOOLS_WIN_WSL = path.posix.join(WIN_TEMP_WSL_NORM, "ui-remaining-tools")
+const WIN_PS1_WSL = path.posix.join(TOOLS_WIN_WSL, "win.ps1")
+const VSIX_COPY_WSL = path.posix.join(TOOLS_WIN_WSL, "opencode-wsl-vscode-sidebar.vsix")
+
+/** @type {import("node:child_process").ChildProcess | null} */
+let mockChild = null
+let mockLogs = ""
+/** @type {Awaited<ReturnType<typeof connectCdp>> | null} */
+let cdp = null
+/** @type {{ name: string, status: "PASS" | "FAIL", detail: string }[]} */
+const results = []
+
+function log(message) {
+  console.log(`[ui-remaining] ${message}`)
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function waitFor(label, timeoutMs, check, intervalMs = 250) {
+  const start = Date.now()
+  let lastError = null
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const value = await check()
+      if (value) return value
+    } catch (error) {
+      lastError = error
+    }
+    await sleep(intervalMs)
+  }
+  const suffix = lastError ? ` (last error: ${lastError.message})` : ""
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}${suffix}`)
+}
+
+function isPortOpen(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: "127.0.0.1", port })
+    let settled = false
+    const done = (value) => {
+      if (settled) return
+      settled = true
+      socket.destroy()
+      resolve(value)
+    }
+    socket.setTimeout(600)
+    socket.once("connect", () => done(true))
+    socket.once("timeout", () => done(false))
+    socket.once("error", () => done(false))
+  })
+}
+
+function codePathArgs() {
+  const args = []
+  if (CODE_EXE) args.push("-CodeExe", CODE_EXE)
+  if (CODE_CMD) args.push("-CodeCmd", CODE_CMD)
+  return args
+}
+
+function runWin(action, extraArgs = [], options = {}) {
+  const winSh = path.join(TOOLS_DIR, "win.sh")
+  const args = [
+    "powershell.exe",
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    WIN_PS1_WIN,
+    "-Action",
+    action,
+    ...extraArgs,
+  ]
+  log(`[win] ${action}${extraArgs.length > 0 ? ` ${extraArgs.join(" ")}` : ""}`)
+  const res = spawnSync(winSh, args, {
+    encoding: "utf8",
+    timeout: options.timeoutMs ?? 30000,
+    maxBuffer: 8 * 1024 * 1024,
+    env: process.env,
+  })
+  if (res.error) {
+    throw new Error(`win.ps1 ${action} failed to start: ${res.error.message}`)
+  }
+  return {
+    status: res.status,
+    signal: res.signal,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? "",
+  }
+}
+
+function assertWin(action, res, options = {}) {
+  const combined = `${res.stdout}\n${res.stderr}`.trim()
+  if (res.status !== 0) {
+    throw new Error(`win.ps1 ${action} exited ${res.status}: ${combined.slice(-1500)}`)
+  }
+  const allowed = options.allowed ?? []
+  if (allowed.length > 0 && !allowed.some((pattern) => pattern.test(res.stdout))) {
+    throw new Error(`win.ps1 ${action} unexpected output: ${combined.slice(-1500)}`)
+  }
+  return res.stdout.trim()
+}
+
+function writeFileModes(filePath, content, mode) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  fs.writeFileSync(filePath, content, { mode })
+  fs.chmodSync(filePath, mode)
+}
+
+async function prepare() {
+  if (!WIN_TEMP_WSL_NORM) {
+    throw new Error(`Could not map Windows temp path to WSL: ${WIN_TEMP_WIN}`)
+  }
+  log(`windows temp: ${WIN_TEMP_WIN} -> ${WIN_TEMP_WSL_NORM}`)
+  log(`isolated profile: ${PROFILE_WIN}`)
+  log(`isolated extensions: ${EXT_WIN}`)
+
+  fs.rmSync(EVIDENCE_DIR, { recursive: true, force: true })
+  fs.mkdirSync(EVIDENCE_DIR, { recursive: true })
+  fs.mkdirSync(WORKSPACE, { recursive: true })
+  fs.rmSync(TERMINAL_MARKER_LOG, { force: true })
+  fs.mkdirSync(path.join(STATE_DIR, "opencode"), { recursive: true })
+
+  const fakeOpencode = `#!/bin/sh
+printf '%s\\n' "$*" >> ${TERMINAL_MARKER_LOG}
+echo "[fake-opencode] fixture line: $*"
+sleep 300 &
+child=$!
+trap 'kill "$child" 2>/dev/null; exit 0' TERM INT
+wait "$child"
+`
+  writeFileModes(FAKE_OPENCODE, fakeOpencode, 0o755)
+  fs.writeFileSync(
+    SERVICE_JSON,
+    `${JSON.stringify(
+      {
+        id: "ui-fixture",
+        version: "2.6.7",
+        pid: 4242,
+        url: `http://127.0.0.1:${OPENCODE_PORT}`,
+        password: "fixture-secret-password",
+      },
+      null,
+      2,
+    )}\n`,
+  )
+
+  fs.mkdirSync(TOOLS_WIN_WSL, { recursive: true })
+  fs.copyFileSync(path.join(TOOLS_DIR, "win.ps1"), WIN_PS1_WSL)
+  fs.copyFileSync(VSIX_SOURCE, VSIX_COPY_WSL)
+
+  // Close a leftover isolated window from an interrupted run (only matching title).
+  try {
+    const staleClose = runWin(
+      "close",
+      ["-Title", TITLE_SUBSTR, "-TimeoutMs", "8000"],
+      { timeoutMs: 15000 },
+    )
+    log(`[prepare] stale isolated window close: ${staleClose.stdout.trim() || staleClose.status}`)
+  } catch (error) {
+    log(`[prepare] stale window close skipped: ${error.message}`)
+  }
+
+  fs.rmSync(PROFILE_WSL, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+  fs.rmSync(EXT_WSL, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+  const profileUserDir = path.join(PROFILE_WSL, "User")
+  fs.mkdirSync(profileUserDir, { recursive: true })
+
+  const settings = {
+    "opencodeProjects.opencodePath": FAKE_OPENCODE,
+    "opencodeProjects.distro": DISTRO,
+    "workbench.startupEditor": "none",
+    "workbench.welcomePage.walkthroughs.openOnInstall": false,
+    "workbench.tips.enabled": false,
+    "security.workspace.trust.enabled": false,
+    "telemetry.telemetryLevel": "off",
+    "update.mode": "none",
+    "extensions.autoUpdate": false,
+    "extensions.ignoreRecommendations": true,
+  }
+  fs.writeFileSync(
+    path.join(profileUserDir, "settings.json"),
+    `${JSON.stringify(settings, null, 2)}\n`,
+  )
+}
+
+function startMock() {
+  const child = spawn(process.execPath, [path.join(TOOLS_DIR, "mock-opencode.mjs")], {
+    env: { ...process.env, PORT: String(OPENCODE_PORT) },
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+  mockChild = child
+  mockLogs = ""
+  const collect = (chunk) => {
+    mockLogs = (mockLogs + String(chunk)).slice(-4000)
+  }
+  child.stdout.on("data", collect)
+  child.stderr.on("data", collect)
+  child.on("exit", (code, signal) => {
+    if (mockChild === child) mockChild = null
+    collect(`\n[mock exit code=${code} signal=${signal}]`)
+  })
+  return child
+}
+
+async function waitMockReady(timeoutMs = 10000) {
+  const auth = "Basic " + Buffer.from("opencode:fixture-secret-password", "utf8").toString("base64")
+  try {
+    await waitFor(
+      "mock OpenCode /api/info",
+      timeoutMs,
+      async () => {
+        try {
+          const res = await fetch(`http://127.0.0.1:${OPENCODE_PORT}/api/info`, {
+            headers: { Authorization: auth },
+            signal: AbortSignal.timeout(1000),
+          })
+          if (!res.ok) return false
+          const data = await res.json()
+          return Boolean(data && data.version === "2.6.7" && data.pid === 4242)
+        } catch {
+          return false
+        }
+      },
+      200,
+    )
+  } catch (error) {
+    throw new Error(`${error.message}; mock logs: ${mockLogs.trim() || "(none)"}`)
+  }
+}
+
+async function stopMock() {
+  const child = mockChild
+  if (!child) return
+  if (child.exitCode === null) {
+    await new Promise((resolve) => {
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        resolve()
+      }
+      child.once("exit", finish)
+      try {
+        child.kill("SIGTERM")
+      } catch {
+        finish()
+      }
+      const timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL")
+        } catch {
+          // ignore
+        }
+        finish()
+      }, 3000)
+      timer.unref()
+    })
+  }
+  mockChild = null
+  await waitFor(
+    "mock OpenCode port closed",
+    5000,
+    async () => !(await isPortOpen(OPENCODE_PORT)),
+    150,
+  )
+}
+
+async function fetchJson(url, timeoutMs = 2000) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.json()
+}
+
+async function waitForCdpTarget(timeoutMs) {
+  return waitFor(
+    `CDP page target containing "${TITLE_SUBSTR}"`,
+    timeoutMs,
+    async () => {
+      let targets
+      try {
+        targets = await fetchJson(`http://127.0.0.1:${CDP_PORT}/json`, 1500)
+      } catch {
+        return false
+      }
+      if (!Array.isArray(targets)) return false
+      const pages = targets.filter(
+        (t) => t && t.type === "page" && typeof t.webSocketDebuggerUrl === "string",
+      )
+      const byTitle = pages.find(
+        (t) => typeof t.title === "string" && t.title.includes(TITLE_SUBSTR),
+      )
+      if (byTitle) return byTitle
+      const byUrl = pages.find(
+        (t) => typeof t.url === "string" && t.url.includes(TITLE_SUBSTR),
+      )
+      return byUrl || false
+    },
+    500,
+  )
+}
+
+async function connectCdp() {
+  const target = await waitForCdpTarget(60000)
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("CDP WebSocket open timeout")), 10000)
+    ws.addEventListener(
+      "open",
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+      { once: true },
+    )
+    ws.addEventListener(
+      "error",
+      () => {
+        clearTimeout(timer)
+        reject(new Error("CDP WebSocket open failed"))
+      },
+      { once: true },
+    )
+  })
+
+  let nextId = 0
+  const pending = new Map()
+  let closed = false
+
+  ws.addEventListener("message", async (event) => {
+    let raw = event.data
+    try {
+      if (typeof raw !== "string") {
+        if (raw && typeof raw.text === "function") raw = await raw.text()
+        else if (raw instanceof ArrayBuffer) raw = Buffer.from(raw).toString("utf8")
+        else raw = String(raw)
+      }
+      const message = JSON.parse(raw)
+      if (typeof message.id !== "number") return
+      const waiter = pending.get(message.id)
+      if (!waiter) return
+      pending.delete(message.id)
+      clearTimeout(waiter.timer)
+      if (message.error) {
+        waiter.reject(
+          new Error(
+            `CDP ${waiter.method}: ${message.error.message || JSON.stringify(message.error)}`,
+          ),
+        )
+      } else {
+        waiter.resolve(message.result)
+      }
+    } catch {
+      // ignore non-JSON/event frames
+    }
+  })
+
+  ws.addEventListener("close", () => {
+    closed = true
+    for (const [id, waiter] of pending) {
+      clearTimeout(waiter.timer)
+      pending.delete(id)
+      waiter.reject(new Error(`CDP connection closed while waiting for ${waiter.method}`))
+    }
+  })
+
+  const send = (method, params = {}, timeoutMs = 15000) =>
+    new Promise((resolve, reject) => {
+      if (closed) {
+        reject(new Error(`CDP connection closed (${method})`))
+        return
+      }
+      const id = ++nextId
+      const timer = setTimeout(() => {
+        pending.delete(id)
+        reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`))
+      }, timeoutMs)
+      pending.set(id, { resolve, reject, timer, method })
+      try {
+        ws.send(JSON.stringify({ id, method, params }))
+      } catch (error) {
+        clearTimeout(timer)
+        pending.delete(id)
+        reject(error)
+      }
+    })
+
+  const evaluate = async (expression) => {
+    const response = await send("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    })
+    if (response.exceptionDetails) {
+      const description =
+        response.exceptionDetails.exception?.description ||
+        response.exceptionDetails.text ||
+        "evaluation exception"
+      throw new Error(`Runtime.evaluate failed: ${description}`)
+    }
+    return response.result ? response.result.value : undefined
+  }
+
+  try {
+    await send("Page.enable", {}, 5000)
+  } catch {
+    // Page.enable is optional for evaluate/screenshot in Electron targets.
+  }
+
+  const getBodyText = async () => {
+    const value = await evaluate(
+      `(() => (document.body ? document.body.innerText : ""))()`,
+    )
+    return typeof value === "string" ? value : ""
+  }
+
+  const getRows = async () => {
+    const value = await evaluate(`(() => {
+      const out = [];
+      for (const el of document.querySelectorAll(".monaco-list-row")) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 10 || r.height < 8) continue;
+        if (r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) continue;
+        const style = window.getComputedStyle(el);
+        if (style.visibility === "hidden" || style.display === "none") continue;
+        const text = ((el.innerText || el.textContent || "") + " " + (el.getAttribute("aria-label") || "")).replace(/\\s+/g, " ").trim();
+        out.push({
+          text,
+          x: r.left + r.width / 2,
+          y: r.top + r.height / 2,
+          left: r.left,
+          top: r.top,
+          width: r.width,
+          height: r.height
+        });
+      }
+      return out;
+    })()`)
+    return Array.isArray(value) ? value : []
+  }
+
+  return {
+    target,
+    send,
+    evaluate,
+    getBodyText,
+    getRows,
+    close() {
+      closed = true
+      try {
+        ws.close()
+      } catch {
+        // ignore
+      }
+    },
+  }
+}
+
+async function dispatchClick(targetCdp, x, y, button = "left") {
+  const buttons = button === "right" ? 2 : 1
+  await targetCdp.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x,
+    y,
+    button: "none",
+    buttons: 0,
+  })
+  await targetCdp.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x,
+    y,
+    button,
+    buttons,
+    clickCount: 1,
+  })
+  await targetCdp.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x,
+    y,
+    button,
+    buttons: 0,
+    clickCount: 1,
+  })
+}
+
+async function captureScreenshot(targetCdp, filename) {
+  const response = await targetCdp.send(
+    "Page.captureScreenshot",
+    { format: "png", fromSurface: true },
+    20000,
+  )
+  if (!response || typeof response.data !== "string") {
+    throw new Error("Page.captureScreenshot returned no image data")
+  }
+  const outputPath = path.join(EVIDENCE_DIR, filename)
+  fs.writeFileSync(outputPath, Buffer.from(response.data, "base64"))
+  return outputPath
+}
+
+async function hasOpenCodeTree(targetCdp) {
+  try {
+    const text = await targetCdp.getBodyText()
+    return (
+      text.includes("ui-fixture") ||
+      text.includes("没有 Windows 项目") ||
+      text.includes("No Windows projects") ||
+      text.includes("失效的置顶") ||
+      text.includes("Stale pinned")
+    )
+  } catch {
+    return false
+  }
+}
+
+async function waitForOpenCodeTree(targetCdp, timeoutMs) {
+  try {
+    await waitFor(
+      "OpenCode sidebar tree markup",
+      timeoutMs,
+      async () => hasOpenCodeTree(targetCdp),
+      300,
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function clickActivityBarOpenCode(targetCdp) {
+  const point = await targetCdp.evaluate(`(() => {
+    const nodes = Array.from(document.querySelectorAll(
+      '.activitybar .action-item, .activitybar [role="tab"], .activitybar a.action-label, .activitybar .action-label'
+    ));
+    for (const el of nodes) {
+      const label = [
+        el.getAttribute('aria-label'),
+        el.getAttribute('title'),
+        el.getAttribute('data-tooltip'),
+        el.innerText,
+        el.textContent
+      ].filter(Boolean).join(' ');
+      if (/opencode/i.test(label)) {
+        const r = el.getBoundingClientRect();
+        if (r.width >= 8 && r.height >= 8) {
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2, label: label.slice(0, 120) };
+        }
+      }
+    }
+    return null;
+  })()`)
+  if (!point || typeof point.x !== "number" || typeof point.y !== "number") return false
+  await dispatchClick(targetCdp, point.x, point.y, "left")
+  await sleep(600)
+  return true
+}
+
+async function winKeys(text) {
+  const res = runWin(
+    "keys",
+    ["-Title", TITLE_SUBSTR, "-Text", text, "-TimeoutMs", "10000"],
+    { timeoutMs: 15000 },
+  )
+  return assertWin("keys", res, { allowed: [/KEYS_SENT/] })
+}
+
+async function winPaste(text) {
+  const res = runWin(
+    "paste",
+    ["-Title", TITLE_SUBSTR, "-Text", text, "-TimeoutMs", "10000"],
+    { timeoutMs: 15000 },
+  )
+  return assertWin("paste", res, { allowed: [/PASTED/] })
+}
+
+async function runPaletteCommandByPaste(commandText) {
+  await winKeys("^+p")
+  await sleep(700)
+  await winPaste(commandText)
+  await sleep(500)
+  await winKeys("{ENTER}")
+  await sleep(1200)
+}
+
+async function ensureOpenCodeView(targetCdp) {
+  if (await waitForOpenCodeTree(targetCdp, 8000)) return
+
+  try {
+    await clickActivityBarOpenCode(targetCdp)
+  } catch (error) {
+    log(`[view] activity bar click failed: ${error.message}`)
+  }
+  if (await waitForOpenCodeTree(targetCdp, 12000)) return
+
+  for (const commandText of ["Show OpenCode", "显示 OpenCode"]) {
+    try {
+      await runPaletteCommandByPaste(commandText)
+    } catch (error) {
+      log(`[view] command palette paste "${commandText}" failed: ${error.message}`)
+    }
+    if (await waitForOpenCodeTree(targetCdp, 8000)) return
+    try {
+      await winKeys("{ESC}")
+    } catch {
+      // ignore
+    }
+    await sleep(300)
+  }
+
+  // Last resort: search "OpenCode" in palette and click the View: Show OpenCode row.
+  try {
+    await winKeys("^+p")
+    await sleep(700)
+    await winPaste("OpenCode")
+    await sleep(800)
+    const rows = await targetCdp.getRows()
+    const candidate = rows.find(
+      (row) => /opencode/i.test(row.text) && /(Show|View|显示|视图)/i.test(row.text),
+    )
+    if (candidate) {
+      await dispatchClick(targetCdp, candidate.x, candidate.y, "left")
+      await sleep(1200)
+    } else {
+      await winKeys("{ESC}")
+    }
+  } catch (error) {
+    log(`[view] palette fallback failed: ${error.message}`)
+  }
+  if (await waitForOpenCodeTree(targetCdp, 15000)) return
+
+  throw new Error("Could not open the OpenCode sidebar view (activity bar and command palette attempts failed)")
+}
+
+async function runStage1() {
+  if (!fs.existsSync(VSIX_SOURCE)) {
+    throw new Error(
+      `VSIX not found: ${VSIX_SOURCE}. Run "npm run package" first, or set UI_REMAINING_VSIX to an existing VSIX.`,
+    )
+  }
+  if (await isPortOpen(OPENCODE_PORT)) {
+    throw new Error(
+      `Port ${OPENCODE_PORT} is already in use; stop the stale mock or set UI_REMAINING_OPENCODE_PORT.`,
+    )
+  }
+  if (await isPortOpen(CDP_PORT)) {
+    throw new Error(
+      `CDP port ${CDP_PORT} is already in use; set UI_REMAINING_CDP_PORT to a free port.`,
+    )
+  }
+
+  await prepare()
+  startMock()
+  await waitMockReady()
+  log(`mock OpenCode ready on 127.0.0.1:${OPENCODE_PORT}`)
+
+  const installRes = runWin(
+    "install",
+    [
+      "-Vsix",
+      VSIX_WIN,
+      "-UserDataDir",
+      PROFILE_WIN,
+      "-ExtensionsDir",
+      EXT_WIN,
+      ...codePathArgs(),
+    ],
+    { timeoutMs: 180000 },
+  )
+  assertWin("install", installRes, { allowed: [/INSTALLED/] })
+  log(`installed VSIX into isolated extensions dir`)
+
+  const launchRes = runWin(
+    "launch",
+    [
+      "-UserDataDir",
+      PROFILE_WIN,
+      "-ExtensionsDir",
+      EXT_WIN,
+      "-Port",
+      String(CDP_PORT),
+      "-Distro",
+      DISTRO,
+      "-Workspace",
+      WORKSPACE,
+      "-StateDir",
+      STATE_DIR,
+      ...codePathArgs(),
+    ],
+    { timeoutMs: 30000 },
+  )
+  assertWin("launch", launchRes, { allowed: [/LAUNCHED/] })
+  log(`launched isolated window`)
+
+  cdp = await connectCdp()
+  log(`attached CDP target: ${cdp.target.title || "(no title)"}`)
+
+  const activateRes = runWin(
+    "activate",
+    ["-Title", TITLE_SUBSTR, "-TimeoutMs", "30000"],
+    { timeoutMs: 40000 },
+  )
+  assertWin("activate", activateRes, { allowed: [/ACTIVATED/] })
+
+  await ensureOpenCodeView(cdp)
+  log("OpenCode sidebar view opened")
+
+  // Test 1: empty Windows section placeholder + ui-fixture visible, no WSL placeholder.
+  const bodyText = await waitFor(
+    "test 1 空区占位行 assertion",
+    30000,
+    async () => {
+      const text = await cdp.getBodyText()
+      const hasWindowsPlaceholder = /没有 Windows 项目|No Windows projects/.test(text)
+      const hasProject = text.includes("ui-fixture")
+      const hasWslPlaceholder = /没有 WSL 项目|No WSL projects/.test(text)
+      return hasWindowsPlaceholder && hasProject && !hasWslPlaceholder ? text : false
+    },
+    300,
+  )
+  void bodyText
+
+  const screenshotPath = await captureScreenshot(cdp, "01-empty-section.png")
+  results.push({
+    name: "test1 空区占位行",
+    status: "PASS",
+    detail: `没有 Windows 项目/No Windows projects + ui-fixture 可见，无 WSL 占位；screenshot=${path.basename(screenshotPath)}`,
+  })
+  log(`PASS test1 空区占位行: screenshot=${screenshotPath}`)
+}
+
+async function captureFailureDiagnostics() {
+  console.error(`EVIDENCE_DIR=${EVIDENCE_DIR}`)
+  console.error(`PROFILE=${PROFILE_WIN}`)
+  if (!cdp) return
+  try {
+    const body = await cdp.getBodyText()
+    console.error("--- body text (last 2000 chars) ---")
+    console.error(body.slice(-2000))
+  } catch (error) {
+    console.error(`body text unavailable: ${error.message}`)
+  }
+  try {
+    const rows = await cdp.getRows()
+    console.error("--- .monaco-list-row rows (first 40) ---")
+    console.error(JSON.stringify(rows.slice(0, 40), null, 2))
+  } catch (error) {
+    console.error(`rows unavailable: ${error.message}`)
+  }
+  try {
+    const failureShot = await captureScreenshot(cdp, "failure-test1.png")
+    console.error(`failure screenshot: ${failureShot}`)
+  } catch {
+    // ignore
+  }
+  const globalDb = path.join(PROFILE_WSL, "User", "globalStorage", "state.vscdb")
+  console.error(`globalStorage state.vscdb exists: ${fs.existsSync(globalDb)}`)
+}
+
+async function cleanup() {
+  if (cdp) {
+    try {
+      cdp.close()
+    } catch {
+      // ignore
+    }
+    cdp = null
+  }
+  if (fs.existsSync(WIN_PS1_WSL)) {
+    try {
+      const res = runWin(
+        "close",
+        ["-Title", TITLE_SUBSTR, "-TimeoutMs", "15000"],
+        { timeoutMs: 25000 },
+      )
+      log(`[cleanup] close isolated window: ${res.stdout.trim() || res.stderr.trim() || `status=${res.status}`}`)
+    } catch (error) {
+      log(`[cleanup] close isolated window failed: ${error.message}`)
+    }
+  }
+  try {
+    await stopMock()
+    log("[cleanup] mock OpenCode stopped")
+  } catch (error) {
+    log(`[cleanup] stop mock failed: ${error.message}`)
+  }
+  try {
+    const res = spawnSync("pkill", ["-f", "/tmp/opencode/ui-remaining/fake-opencode.sh"], {
+      stdio: "ignore",
+    })
+    if (res.status === 0) log("[cleanup] terminated fake-opencode.sh stub")
+  } catch {
+    // ignore
+  }
+}
+
+function printSummary() {
+  console.log("=== PASS/FAIL summary (阶段 1 仅测试 1 空区占位行) ===")
+  if (results.length === 0) {
+    console.log("SKIP no test executed")
+  }
+  for (const result of results) {
+    console.log(`${result.status} ${result.name}: ${result.detail}`)
+  }
+  const allPass = results.length === 1 && results.every((result) => result.status === "PASS")
+  console.log(`RESULT: ${allPass ? "PASS (1/1)" : "FAIL"}`)
+  console.log(`EVIDENCE: ${EVIDENCE_DIR}`)
+}
+
+let failure = null
+try {
+  const nodeMajor = Number(process.versions.node.split(".")[0])
+  if (!Number.isFinite(nodeMajor) || nodeMajor < 24) {
+    throw new Error(
+      `Node 24+ is required (current ${process.version}). Run: export PATH="$HOME/.local/bin:$PATH"`,
+    )
+  }
+  if (!Number.isInteger(OPENCODE_PORT) || OPENCODE_PORT <= 0 || OPENCODE_PORT > 65535) {
+    throw new Error(`Invalid UI_REMAINING_OPENCODE_PORT: ${process.env.UI_REMAINING_OPENCODE_PORT}`)
+  }
+  if (!Number.isInteger(CDP_PORT) || CDP_PORT <= 0 || CDP_PORT > 65535) {
+    throw new Error(`Invalid UI_REMAINING_CDP_PORT: ${process.env.UI_REMAINING_CDP_PORT}`)
+  }
+  await runStage1()
+} catch (error) {
+  failure = error
+  const message = error instanceof Error ? error.message : String(error)
+  results.push({ name: "test1 空区占位行", status: "FAIL", detail: message })
+  console.error(`FAIL test1 空区占位行: ${message}`)
+  await captureFailureDiagnostics()
+} finally {
+  await cleanup()
+  printSummary()
+}
+
+process.exit(failure ? 1 : 0)
