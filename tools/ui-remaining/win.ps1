@@ -110,19 +110,29 @@ using System.Runtime.InteropServices;
 public static class UiRemainingNative {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
   public static void ForceForeground(IntPtr hWnd) {
-    ShowWindow(hWnd, 9);
-    ShowWindow(hWnd, 3);
+    IntPtr fg = GetForegroundWindow();
     uint pid;
     uint targetThread = GetWindowThreadProcessId(hWnd, out pid);
-    IntPtr fg = GetForegroundWindow();
     uint fgPid;
     uint fgThread = GetWindowThreadProcessId(fg, out fgPid);
+    // Do not restore/re-maximize when our window (or a native popup menu from
+    // the same process, e.g. a stale-row context menu) already has focus; this
+    // avoids dismissing native menus before SendKeys ENTER.
+    if (fg == hWnd || (fgPid != 0 && fgPid == pid)) {
+      if (-not IsZoomed(hWnd)) {
+        ShowWindow(hWnd, 3);
+      }
+      return;
+    }
+    ShowWindow(hWnd, 9);
+    ShowWindow(hWnd, 3);
     bool attached = false;
     if (fgThread != 0 && fgThread != targetThread) {
       attached = AttachThreadInput(fgThread, targetThread, true);
@@ -311,7 +321,9 @@ try {
         Write-Output 'NO_WINDOW'
         exit 0
       }
+      $windowPids = @()
       foreach ($p in $procs) {
+        $windowPids += $p.Id
         try {
           [void]$p.CloseMainWindow()
         } catch {
@@ -322,7 +334,21 @@ try {
         Start-Sleep -Milliseconds 300
         $remaining = @(Get-MatchingWindows -Needle $Title)
         if ($remaining.Count -eq 0) {
-          Write-Output ("CLOSED " + $procs.Count)
+          $alive = @()
+          while ([DateTime]::UtcNow -lt $deadline) {
+            $alive = @()
+            foreach ($windowPid in $windowPids) {
+              $aliveProc = Get-Process -Id $windowPid -ErrorAction SilentlyContinue
+              if ($null -ne $aliveProc) { $alive += $windowPid }
+            }
+            if ($alive.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 250
+          }
+          if ($alive.Count -gt 0) {
+            Write-Output ("CLOSED_LINGERING " + ($alive -join ","))
+          } else {
+            Write-Output ("CLOSED " + $procs.Count)
+          }
           exit 0
         }
         if ([DateTime]::UtcNow -ge $deadline) {

@@ -1,20 +1,27 @@
 #!/usr/bin/env node
 /**
- * tools/ui-remaining runner — 阶段 1：仅测试 1「空区占位行」。
+ * tools/ui-remaining runner — 阶段 2：测试 1「空区占位行」+ 测试 2「离线/降级不清理」。
  *
- * Flow (stage 1):
+ * Flow (stage 1 + stage 2):
  *   isolated VS Code profile/extensions in Windows Temp
  *   + mock OpenCode service on 127.0.0.1:49831
  *   + install release/opencode-wsl-vscode-sidebar.vsix via Windows code.cmd
  *   + launch isolated WSL remote window with CDP port
  *   + open OpenCode view via activity bar / command palette
- *   + CDP assert Windows placeholder + ui-fixture project, no WSL placeholder
- *   + save evidence/01-empty-section.png
+ *   + test 1: CDP assert Windows placeholder + ui-fixture project, no WSL
+ *             placeholder; save evidence/01-empty-section.png
+ *   + test 2: close isolated window, seed globalState pins via node:sqlite,
+ *             relaunch and assert live stale rows (02-stale-live.png),
+ *             stop mock and assert offline/degraded hides stale rows without
+ *             clearing DB pins (03-offline-hidden.png), restart mock, trigger
+ *             Retry via UI and assert recovery keeps stale rows/DB pins
+ *             (04-recovered.png)
  *   + finally close only the isolated window, stop mock, kill stub
  *
- * P1 does not run the GUI; the aggregator runs this script serially.
- * Node 24+ is required (global fetch/WebSocket + node:sqlite available for
- * later stages; stage 1 uses only built-in modules).
+ * Tests 3 (stale right-click menu) and 4 (session click -> terminal) are not
+ * implemented in this stage. P1 does not run the GUI; the aggregator runs
+ * this script serially.
+ * Node 24+ is required (global fetch/WebSocket + node:sqlite).
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -22,6 +29,7 @@ import net from "node:net"
 import { spawn, spawnSync, execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { Buffer } from "node:buffer"
+import { DatabaseSync } from "node:sqlite"
 
 const TOOLS_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(TOOLS_DIR, "..", "..")
@@ -41,6 +49,16 @@ const VSIX_SOURCE =
   path.join(REPO_ROOT, "release", "opencode-wsl-vscode-sidebar.vsix")
 const CODE_EXE = process.env.UI_REMAINING_CODE_EXE || ""
 const CODE_CMD = process.env.UI_REMAINING_CODE_CMD || ""
+
+const EXTENSION_STORAGE_KEY = "lobmag.opencode-wsl-vscode-sidebar"
+const PREFS_STORAGE_KEY = "opencodeProjects.prefs"
+const PINS_STORAGE_KEY = "opencodeProjects.pins"
+const STALE_PROJECT_KEY = "/mnt/d/__stale_ui_fixture__"
+const STALE_SESSION_ID = "ses_stalefixture000000000001"
+const STALE_PROJECT_LABEL_RE = /失效的置顶项目|Stale pinned project/i
+const STALE_SESSION_LABEL_RE = /失效的置顶会话|Stale pinned session/i
+const OFFLINE_LABEL_RE = /已离线|Offline|OpenCode 不可用|OpenCode unavailable/i
+const RETRY_LABEL_RE = /重试|Retry/i
 
 const WIN_TEMP_WIN = process.env.UI_REMAINING_WIN_TEMP || "C:\\Users\\admin\\AppData\\Local\\Temp"
 let WIN_TEMP_WSL = process.env.UI_REMAINING_WIN_TEMP_WSL || ""
@@ -70,6 +88,7 @@ const EXT_WSL = path.posix.join(WIN_TEMP_WSL_NORM, "ui-remaining-ext")
 const TOOLS_WIN_WSL = path.posix.join(WIN_TEMP_WSL_NORM, "ui-remaining-tools")
 const WIN_PS1_WSL = path.posix.join(TOOLS_WIN_WSL, "win.ps1")
 const VSIX_COPY_WSL = path.posix.join(TOOLS_WIN_WSL, "opencode-wsl-vscode-sidebar.vsix")
+const GLOBAL_STATE_DB = path.join(PROFILE_WSL, "User", "globalStorage", "state.vscdb")
 
 /** @type {import("node:child_process").ChildProcess | null} */
 let mockChild = null
@@ -78,6 +97,8 @@ let mockLogs = ""
 let cdp = null
 /** @type {{ name: string, status: "PASS" | "FAIL", detail: string }[]} */
 const results = []
+let activeTestName = "test1 空区占位行"
+let activeTestSlug = "test1"
 
 function log(message) {
   console.log(`[ui-remaining] ${message}`)
@@ -177,6 +198,157 @@ function writeFileModes(filePath, content, mode) {
   fs.chmodSync(filePath, mode)
 }
 
+function decodeMementoText(value) {
+  if (typeof value === "string") return value
+  if (value instanceof Uint8Array) return Buffer.from(value).toString("utf8")
+  if (value instanceof ArrayBuffer) return Buffer.from(value).toString("utf8")
+  return String(value)
+}
+
+function parseMementoObject(text) {
+  try {
+    const parsed = JSON.parse(text)
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+function withSqliteRetry(label, fn) {
+  let lastError = null
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      return fn()
+    } catch (error) {
+      lastError = error
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/locked|busy/i.test(message)) throw error
+      log(`[sqlite] ${label} busy, retrying (${attempt + 1}/8): ${message}`)
+      sleepSync(300)
+    }
+  }
+  throw lastError
+}
+
+/**
+ * Read the extension-scoped JSON map stored in VS Code's ItemTable under key
+ * `lobmag.opencode-wsl-vscode-sidebar`.
+ */
+function readExtensionMemento(dbPath) {
+  if (!fs.existsSync(dbPath)) return {}
+  return withSqliteRetry("read globalState", () => {
+    const db = new DatabaseSync(dbPath)
+    try {
+      db.exec("PRAGMA busy_timeout = 5000")
+      const hasTable = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ItemTable'")
+        .get()
+      if (!hasTable) return {}
+      const row = db
+        .prepare("SELECT value FROM ItemTable WHERE key = ?")
+        .get(EXTENSION_STORAGE_KEY)
+      if (!row || row.value === undefined || row.value === null) return {}
+      return parseMementoObject(decodeMementoText(row.value))
+    } finally {
+      db.close()
+    }
+  })
+}
+
+/**
+ * Read-modify-write the extension-scoped JSON map for an isolated profile DB.
+ * Creates ItemTable/row when missing and preserves unrelated keys in the map.
+ */
+function updateExtensionMemento(dbPath, mutate) {
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+  return withSqliteRetry("write globalState", () => {
+    const db = new DatabaseSync(dbPath)
+    try {
+      db.exec("PRAGMA busy_timeout = 5000")
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)",
+      )
+      const row = db
+        .prepare("SELECT value FROM ItemTable WHERE key = ?")
+        .get(EXTENSION_STORAGE_KEY)
+      const state =
+        row && row.value !== undefined && row.value !== null
+          ? parseMementoObject(decodeMementoText(row.value))
+          : {}
+      mutate(state)
+      db.prepare("INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?, ?)").run(
+        EXTENSION_STORAGE_KEY,
+        JSON.stringify(state),
+      )
+      return state
+    } finally {
+      db.close()
+    }
+  })
+}
+
+function seedStalePinsFixture() {
+  const state = updateExtensionMemento(GLOBAL_STATE_DB, (memento) => {
+    const existingPrefs = memento[PREFS_STORAGE_KEY]
+    if (
+      !existingPrefs ||
+      typeof existingPrefs !== "object" ||
+      Array.isArray(existingPrefs) ||
+      !Array.isArray(existingPrefs.expanded) ||
+      typeof existingPrefs.showAll !== "boolean"
+    ) {
+      memento[PREFS_STORAGE_KEY] = { expanded: [], showAll: false }
+    }
+    memento[PINS_STORAGE_KEY] = {
+      version: 1,
+      projects: [STALE_PROJECT_KEY],
+      sessions: [STALE_SESSION_ID],
+    }
+  })
+  log(
+    `seeded ${EXTENSION_STORAGE_KEY}: prefs=${JSON.stringify(state[PREFS_STORAGE_KEY])} pins=${JSON.stringify(state[PINS_STORAGE_KEY])}`,
+  )
+  assertStalePinsPreserved("seed")
+  return state
+}
+
+function assertStalePinsPreserved(stage) {
+  const state = readExtensionMemento(GLOBAL_STATE_DB)
+  const pins = state[PINS_STORAGE_KEY]
+  const projects = pins && Array.isArray(pins.projects) ? pins.projects : null
+  const sessions = pins && Array.isArray(pins.sessions) ? pins.sessions : null
+  const ok =
+    pins &&
+    pins.version === 1 &&
+    projects !== null &&
+    sessions !== null &&
+    projects.length === 1 &&
+    projects[0] === STALE_PROJECT_KEY &&
+    sessions.length === 1 &&
+    sessions[0] === STALE_SESSION_ID
+  if (!ok) {
+    throw new Error(
+      `DB pins were not preserved at ${stage}: expected projects=[${STALE_PROJECT_KEY}] sessions=[${STALE_SESSION_ID}]; actual extension state=${JSON.stringify(state)}`,
+    )
+  }
+  log(
+    `DB pins preserved at ${stage}: projects=${JSON.stringify(projects)} sessions=${JSON.stringify(sessions)}`,
+  )
+  return state
+}
+
+function hasStaleRowsText(text) {
+  return STALE_PROJECT_LABEL_RE.test(text) && STALE_SESSION_LABEL_RE.test(text)
+}
+
+function hasAnyStaleLabelText(text) {
+  return STALE_PROJECT_LABEL_RE.test(text) || STALE_SESSION_LABEL_RE.test(text)
+}
+
 async function prepare() {
   if (!WIN_TEMP_WSL_NORM) {
     throw new Error(`Could not map Windows temp path to WSL: ${WIN_TEMP_WIN}`)
@@ -185,8 +357,18 @@ async function prepare() {
   log(`isolated profile: ${PROFILE_WIN}`)
   log(`isolated extensions: ${EXT_WIN}`)
 
-  fs.rmSync(EVIDENCE_DIR, { recursive: true, force: true })
+  // Preserve existing evidence (e.g. 01-empty-section.png from an earlier run);
+  // only clear stage-2 outputs that this run will overwrite.
   fs.mkdirSync(EVIDENCE_DIR, { recursive: true })
+  for (const name of [
+    "02-stale-live.png",
+    "03-offline-hidden.png",
+    "04-recovered.png",
+    "failure-test1.png",
+    "failure-test2.png",
+  ]) {
+    fs.rmSync(path.join(EVIDENCE_DIR, name), { force: true })
+  }
   fs.mkdirSync(WORKSPACE, { recursive: true })
   fs.rmSync(TERMINAL_MARKER_LOG, { force: true })
   fs.mkdirSync(path.join(STATE_DIR, "opencode"), { recursive: true })
@@ -223,10 +405,23 @@ wait "$child"
   try {
     const staleClose = runWin(
       "close",
-      ["-Title", TITLE_SUBSTR, "-TimeoutMs", "8000"],
-      { timeoutMs: 15000 },
+      ["-Title", TITLE_SUBSTR, "-TimeoutMs", "12000"],
+      { timeoutMs: 20000 },
     )
     log(`[prepare] stale isolated window close: ${staleClose.stdout.trim() || staleClose.status}`)
+    if (staleClose.status === 0 && /CLOSED/.test(staleClose.stdout)) {
+      try {
+        await waitFor(
+          "CDP port released after stale isolated window close",
+          10000,
+          async () => !(await isPortOpen(CDP_PORT)),
+          250,
+        )
+      } catch (error) {
+        log(`[prepare] CDP port release wait: ${error.message}`)
+      }
+      await sleep(500)
+    }
   } catch (error) {
     log(`[prepare] stale window close skipped: ${error.message}`)
   }
@@ -535,6 +730,7 @@ async function dispatchClick(targetCdp, x, y, button = "left") {
     button: "none",
     buttons: 0,
   })
+  await sleep(80)
   await targetCdp.send("Input.dispatchMouseEvent", {
     type: "mousePressed",
     x,
@@ -543,6 +739,7 @@ async function dispatchClick(targetCdp, x, y, button = "left") {
     buttons,
     clickCount: 1,
   })
+  await sleep(60)
   await targetCdp.send("Input.dispatchMouseEvent", {
     type: "mouseReleased",
     x,
@@ -551,6 +748,7 @@ async function dispatchClick(targetCdp, x, y, button = "left") {
     buttons: 0,
     clickCount: 1,
   })
+  await sleep(60)
 }
 
 async function captureScreenshot(targetCdp, filename) {
@@ -700,44 +898,7 @@ async function ensureOpenCodeView(targetCdp) {
   throw new Error("Could not open the OpenCode sidebar view (activity bar and command palette attempts failed)")
 }
 
-async function runStage1() {
-  if (!fs.existsSync(VSIX_SOURCE)) {
-    throw new Error(
-      `VSIX not found: ${VSIX_SOURCE}. Run "npm run package" first, or set UI_REMAINING_VSIX to an existing VSIX.`,
-    )
-  }
-  if (await isPortOpen(OPENCODE_PORT)) {
-    throw new Error(
-      `Port ${OPENCODE_PORT} is already in use; stop the stale mock or set UI_REMAINING_OPENCODE_PORT.`,
-    )
-  }
-  if (await isPortOpen(CDP_PORT)) {
-    throw new Error(
-      `CDP port ${CDP_PORT} is already in use; set UI_REMAINING_CDP_PORT to a free port.`,
-    )
-  }
-
-  await prepare()
-  startMock()
-  await waitMockReady()
-  log(`mock OpenCode ready on 127.0.0.1:${OPENCODE_PORT}`)
-
-  const installRes = runWin(
-    "install",
-    [
-      "-Vsix",
-      VSIX_WIN,
-      "-UserDataDir",
-      PROFILE_WIN,
-      "-ExtensionsDir",
-      EXT_WIN,
-      ...codePathArgs(),
-    ],
-    { timeoutMs: 180000 },
-  )
-  assertWin("install", installRes, { allowed: [/INSTALLED/] })
-  log(`installed VSIX into isolated extensions dir`)
-
+function launchIsolatedWindow() {
   const launchRes = runWin(
     "launch",
     [
@@ -758,8 +919,10 @@ async function runStage1() {
     { timeoutMs: 30000 },
   )
   assertWin("launch", launchRes, { allowed: [/LAUNCHED/] })
-  log(`launched isolated window`)
+  log("launched isolated window")
+}
 
+async function attachAndOpenIsolatedWindow() {
   cdp = await connectCdp()
   log(`attached CDP target: ${cdp.target.title || "(no title)"}`)
 
@@ -769,9 +932,45 @@ async function runStage1() {
     { timeoutMs: 40000 },
   )
   assertWin("activate", activateRes, { allowed: [/ACTIVATED/] })
-
   await ensureOpenCodeView(cdp)
   log("OpenCode sidebar view opened")
+}
+
+async function closeIsolatedWindow() {
+  if (cdp) {
+    try {
+      cdp.close()
+    } catch {
+      // ignore
+    }
+    cdp = null
+  }
+  const res = runWin(
+    "close",
+    ["-Title", TITLE_SUBSTR, "-TimeoutMs", "15000"],
+    { timeoutMs: 25000 },
+  )
+  const output = `${res.stdout}\n${res.stderr}`.trim()
+  if (res.status !== 0) {
+    throw new Error(`win.ps1 close exited ${res.status}: ${output.slice(-1000)}`)
+  }
+  if (!/CLOSED|NO_WINDOW/.test(res.stdout)) {
+    throw new Error(`win.ps1 close unexpected output: ${output.slice(-1000)}`)
+  }
+  await waitFor(
+    "CDP port closed after isolated window close",
+    10000,
+    async () => !(await isPortOpen(CDP_PORT)),
+    250,
+  )
+  // Allow VS Code processes to flush state.vscdb before SQLite edits.
+  await sleep(1200)
+  return res.stdout.trim()
+}
+
+async function runTest1() {
+  activeTestName = "test1 空区占位行"
+  activeTestSlug = "test1"
 
   // Test 1: empty Windows section placeholder + ui-fixture visible, no WSL placeholder.
   const bodyText = await waitFor(
@@ -797,9 +996,235 @@ async function runStage1() {
   log(`PASS test1 空区占位行: screenshot=${screenshotPath}`)
 }
 
+async function isRecoveredState() {
+  try {
+    const text = await cdp.getBodyText()
+    return hasStaleRowsText(text) && !OFFLINE_LABEL_RE.test(text)
+  } catch {
+    return false
+  }
+}
+
+async function hoverAndClickRow(predicate, label) {
+  const before = await cdp.getRows()
+  const initial = before.find((row) => predicate(row.text))
+  if (!initial) return false
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: initial.x,
+    y: initial.y,
+    button: "none",
+    buttons: 0,
+  })
+  await sleep(100)
+  // Re-read coordinates after hover in case Monaco re-laid out the row.
+  const after = await cdp.getRows()
+  const fresh = after.find((row) => predicate(row.text)) || initial
+  log(`[test2] clicking ${label}: ${fresh.text.slice(0, 160)}`)
+  await dispatchClick(cdp, fresh.x, fresh.y, "left")
+  return true
+}
+
+async function triggerRetryViaUi() {
+  // Prefer the offline/retry status row in the tree.
+  try {
+    const clicked = await hoverAndClickRow(
+      (text) => OFFLINE_LABEL_RE.test(text) || RETRY_LABEL_RE.test(text),
+      "offline/retry row",
+    )
+    if (clicked) {
+      await sleep(800)
+      try {
+        await waitFor("post-click recovery", 15000, async () => isRecoveredState(), 300)
+        return "clicked offline/retry row"
+      } catch {
+        log("[test2] click retry did not recover in time; falling back to command palette")
+      }
+    } else {
+      log("[test2] no offline/retry row found; using command palette retry")
+    }
+  } catch (error) {
+    log(`[test2] offline row click failed: ${error.message}`)
+  }
+
+  for (const commandText of ["Retry Connection", "重试连接"]) {
+    try {
+      await winKeys("^+p")
+      await sleep(700)
+      await winPaste(commandText)
+      await sleep(600)
+      const rows = await cdp.getRows()
+      const match = rows.find((row) =>
+        row.text.toLowerCase().includes(commandText.toLowerCase()),
+      )
+      if (match) {
+        log(`[test2] clicking retry command row: ${match.text.slice(0, 160)}`)
+        await dispatchClick(cdp, match.x, match.y, "left")
+      } else {
+        await winKeys("{ENTER}")
+      }
+      await sleep(1200)
+      try {
+        await waitFor(
+          `post-palette recovery (${commandText})`,
+          12000,
+          async () => isRecoveredState(),
+          300,
+        )
+        return `command palette: ${commandText}`
+      } catch {
+        log(`[test2] palette retry "${commandText}" did not recover in time`)
+      }
+      try {
+        await winKeys("{ESC}")
+      } catch {
+        // ignore
+      }
+      await sleep(300)
+    } catch (error) {
+      log(`[test2] command palette retry "${commandText}" failed: ${error.message}`)
+      try {
+        await winKeys("{ESC}")
+      } catch {
+        // ignore
+      }
+    }
+  }
+  throw new Error("Could not trigger Retry Connection via UI")
+}
+
+async function runTest2() {
+  activeTestName = "test2 离线/降级不清理"
+  activeTestSlug = "test2"
+  log("--- test2: 离线/降级不清理 ---")
+
+  // Close isolated window, seed stale pins into isolated globalState, relaunch.
+  const closeOutput = await closeIsolatedWindow()
+  log(`[test2] closed isolated window: ${closeOutput}`)
+  const seeded = seedStalePinsFixture()
+  log(`[test2] prefs preserved before relaunch: ${JSON.stringify(seeded[PREFS_STORAGE_KEY])}`)
+
+  launchIsolatedWindow()
+  await attachAndOpenIsolatedWindow()
+  log("[test2] relaunched isolated window and opened OpenCode view")
+
+  // Live: two independent stale rows, DB pins untouched.
+  await waitFor(
+    "test 2 live stale rows (stale project + stale session)",
+    30000,
+    async () => {
+      const text = await cdp.getBodyText()
+      return hasStaleRowsText(text) ? text : false
+    },
+    300,
+  )
+  assertStalePinsPreserved("live")
+  const liveShot = await captureScreenshot(cdp, "02-stale-live.png")
+  log(`[test2] live stale rows visible: screenshot=${liveShot}`)
+
+  // Stop mock; coordinator enters offline/degraded, hides stale rows, keeps pins.
+  await stopMock()
+  if (await isPortOpen(OPENCODE_PORT)) {
+    throw new Error(`mock port ${OPENCODE_PORT} is still open after stop`)
+  }
+  log(`[test2] mock stopped; port ${OPENCODE_PORT} closed`)
+  await waitFor(
+    "test 2 offline/degraded state with stale rows hidden",
+    20000,
+    async () => {
+      const text = await cdp.getBodyText()
+      return OFFLINE_LABEL_RE.test(text) && !hasAnyStaleLabelText(text) ? text : false
+    },
+    300,
+  )
+  assertStalePinsPreserved("offline/degraded")
+  const offlineShot = await captureScreenshot(cdp, "03-offline-hidden.png")
+  log(`[test2] offline/degraded visible and stale rows hidden: screenshot=${offlineShot}`)
+
+  // Restart mock on the same port; trigger Retry through the UI; expect recovery.
+  startMock()
+  await waitMockReady()
+  log(`[test2] mock restarted on 127.0.0.1:${OPENCODE_PORT}`)
+  const retryMethod = await triggerRetryViaUi()
+  log(`[test2] retry triggered via UI: ${retryMethod}`)
+  await waitFor(
+    "test 2 recovered live state (stale rows visible, offline hidden)",
+    30000,
+    async () => {
+      const text = await cdp.getBodyText()
+      return hasStaleRowsText(text) && !OFFLINE_LABEL_RE.test(text) ? text : false
+    },
+    300,
+  )
+  assertStalePinsPreserved("recovered")
+  const recoveredShot = await captureScreenshot(cdp, "04-recovered.png")
+  log(`[test2] recovered live state visible: screenshot=${recoveredShot}`)
+
+  results.push({
+    name: activeTestName,
+    status: "PASS",
+    detail: `live stale 两行/离线隐藏/UI 重试恢复均通过且 DB pins 保留；screenshots=02-stale-live.png,03-offline-hidden.png,04-recovered.png`,
+  })
+  log(`PASS ${activeTestName}`)
+}
+
+async function runSuite() {
+  if (!fs.existsSync(VSIX_SOURCE)) {
+    throw new Error(
+      `VSIX not found: ${VSIX_SOURCE}. Run "npm run package" first, or set UI_REMAINING_VSIX to an existing VSIX.`,
+    )
+  }
+  if (await isPortOpen(OPENCODE_PORT)) {
+    throw new Error(
+      `Port ${OPENCODE_PORT} is already in use; stop the stale mock or set UI_REMAINING_OPENCODE_PORT.`,
+    )
+  }
+
+  await prepare()
+  // Check after prepare() has closed any leftover isolated window.
+  if (await isPortOpen(CDP_PORT)) {
+    throw new Error(
+      `CDP port ${CDP_PORT} is already in use after closing leftover isolated window; set UI_REMAINING_CDP_PORT to a free port.`,
+    )
+  }
+  startMock()
+  await waitMockReady()
+  log(`mock OpenCode ready on 127.0.0.1:${OPENCODE_PORT}`)
+
+  const installRes = runWin(
+    "install",
+    [
+      "-Vsix",
+      VSIX_WIN,
+      "-UserDataDir",
+      PROFILE_WIN,
+      "-ExtensionsDir",
+      EXT_WIN,
+      ...codePathArgs(),
+    ],
+    { timeoutMs: 180000 },
+  )
+  assertWin("install", installRes, { allowed: [/INSTALLED/] })
+  log("installed VSIX into isolated extensions dir")
+
+  launchIsolatedWindow()
+  await attachAndOpenIsolatedWindow()
+
+  await runTest1()
+  await runTest2()
+}
+
 async function captureFailureDiagnostics() {
   console.error(`EVIDENCE_DIR=${EVIDENCE_DIR}`)
   console.error(`PROFILE=${PROFILE_WIN}`)
+  console.error(`GLOBAL_STATE_DB=${GLOBAL_STATE_DB} exists=${fs.existsSync(GLOBAL_STATE_DB)}`)
+  try {
+    const state = readExtensionMemento(GLOBAL_STATE_DB)
+    console.error("--- globalState extension map ---")
+    console.error(JSON.stringify(state, null, 2))
+  } catch (error) {
+    console.error(`globalState read failed: ${error.message}`)
+  }
   if (!cdp) return
   try {
     const body = await cdp.getBodyText()
@@ -816,35 +1241,28 @@ async function captureFailureDiagnostics() {
     console.error(`rows unavailable: ${error.message}`)
   }
   try {
-    const failureShot = await captureScreenshot(cdp, "failure-test1.png")
+    const failureShot = await captureScreenshot(cdp, `failure-${activeTestSlug}.png`)
     console.error(`failure screenshot: ${failureShot}`)
   } catch {
     // ignore
   }
-  const globalDb = path.join(PROFILE_WSL, "User", "globalStorage", "state.vscdb")
-  console.error(`globalStorage state.vscdb exists: ${fs.existsSync(globalDb)}`)
 }
 
 async function cleanup() {
-  if (cdp) {
+  if (fs.existsSync(WIN_PS1_WSL)) {
+    try {
+      const output = await closeIsolatedWindow()
+      log(`[cleanup] close isolated window: ${output}`)
+    } catch (error) {
+      log(`[cleanup] close isolated window failed: ${error.message}`)
+    }
+  } else if (cdp) {
     try {
       cdp.close()
     } catch {
       // ignore
     }
     cdp = null
-  }
-  if (fs.existsSync(WIN_PS1_WSL)) {
-    try {
-      const res = runWin(
-        "close",
-        ["-Title", TITLE_SUBSTR, "-TimeoutMs", "15000"],
-        { timeoutMs: 25000 },
-      )
-      log(`[cleanup] close isolated window: ${res.stdout.trim() || res.stderr.trim() || `status=${res.status}`}`)
-    } catch (error) {
-      log(`[cleanup] close isolated window failed: ${error.message}`)
-    }
   }
   try {
     await stopMock()
@@ -863,15 +1281,16 @@ async function cleanup() {
 }
 
 function printSummary() {
-  console.log("=== PASS/FAIL summary (阶段 1 仅测试 1 空区占位行) ===")
+  console.log("=== PASS/FAIL summary (阶段 2：测试 1 空区占位行 + 测试 2 离线/降级不清理) ===")
   if (results.length === 0) {
     console.log("SKIP no test executed")
   }
   for (const result of results) {
     console.log(`${result.status} ${result.name}: ${result.detail}`)
   }
-  const allPass = results.length === 1 && results.every((result) => result.status === "PASS")
-  console.log(`RESULT: ${allPass ? "PASS (1/1)" : "FAIL"}`)
+  const passed = results.filter((result) => result.status === "PASS").length
+  const allPass = results.length === 2 && passed === 2
+  console.log(`RESULT: ${allPass ? "PASS (2/2)" : "FAIL"}`)
   console.log(`EVIDENCE: ${EVIDENCE_DIR}`)
 }
 
@@ -889,12 +1308,12 @@ try {
   if (!Number.isInteger(CDP_PORT) || CDP_PORT <= 0 || CDP_PORT > 65535) {
     throw new Error(`Invalid UI_REMAINING_CDP_PORT: ${process.env.UI_REMAINING_CDP_PORT}`)
   }
-  await runStage1()
+  await runSuite()
 } catch (error) {
   failure = error
   const message = error instanceof Error ? error.message : String(error)
-  results.push({ name: "test1 空区占位行", status: "FAIL", detail: message })
-  console.error(`FAIL test1 空区占位行: ${message}`)
+  results.push({ name: activeTestName, status: "FAIL", detail: message })
+  console.error(`FAIL ${activeTestName}: ${message}`)
   await captureFailureDiagnostics()
 } finally {
   await cleanup()
