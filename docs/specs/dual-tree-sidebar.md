@@ -1,7 +1,7 @@
 ---
 id: dual-tree-sidebar
 title: Windows/WSL 上下双树侧栏
-status: draft
+status: active
 created: 2026-12-28
 updated: 2026-12-28
 owner: lobmag
@@ -42,11 +42,11 @@ owner: lobmag
 
 ## 验收标准
 
-- [ ] **AC-36**：Given 快照同时包含 Windows 路径项目与 WSL 路径项目，When 构建树视图，Then 仅保留单视图 ID `opencodeProjects.projects`，有快照时根行固定先 `section:windows`、后 `section:wsl`（全局状态行/清理行在前，footer 在后）；Windows 分区只含分类为 Windows 的项目，WSL 分区只含分类为 WSL 的项目；会话只挂所属项目；分区顺序不随更新时间、置顶、current、刷新改变。
-- [ ] **AC-37**：Given 两分区各有项目与展开/置顶状态，When 用户在两区执行展开/折叠、QuickPick、快捷动作、置顶/取消置顶或 stale `×`，Then 两区共享同一快照、刷新、展开偏好、`showAll`、置顶偏好、current 与状态行；操作只作用于目标项目/会话，不出现双 coordinator/双 SSE/双刷新；分区行事件不写入项目 `expanded`。
-- [ ] **AC-38**：Given `loading`/`discovering`/`recovering` 无快照，When 构建视图，Then 保持 `TreeView.message`（`Loading sessions…`/`Starting OpenCode service…`）且 `rows=[]`；首次 `error` 无快照时仅渲染可点击 `status:error` 重试行；存在快照（`live`/`degraded`/error-with-stale，包含空快照）时根始终输出两个分区行且顺序固定；某分区无合格项目时该分区显示占位行 `No Windows projects` 或 `No WSL projects`，不把项目移动到另一分区，空快照时两区均显示占位。
-- [ ] **AC-39**：Given 两区合计 N 个合格项目，When 查看全局入口，Then `opencodeProjects.openSessionPicker` 跨两区列出全部合格会话，`opencodeProjects.refresh`/`retry` 共享同一刷新/恢复；全局 footer 位于两区之后，当且仅当 `totalProjects > limits.projects`（默认 6）时显示，label 为 `Show all N projects` 或 `Show recent 6`，N 为两区合格项目总数，`hiddenProjects` 为两区隐藏之和；切换后按 AC-44 重算两区可见项目；测试覆盖 6 项目无 footer、5+5（总 10）有 footer、7+7 有 footer 并切回恢复。
-- [ ] **AC-40**：Given 升级前 `globalState` 已保存旧 `opencodeProjects.prefs = { expanded: [E], showAll: true }` 且无 pins key，When 加载新版本并渲染，Then 视图 ID `opencodeProjects.projects`、既有 6 命令 ID（`openSession`、`openSessionPicker`、`openMoreSessions`、`refresh`、`retry`、`toggleShowAll`）与两设置项（`opencodeProjects.distro`、`opencodeProjects.opencodePath`）均保持；`E` 中仍存在的 canonical 项目在所属分区保持展开，`showAll` 保持 true，旧 `parsePrefs` 返回值与原 `prefs.test.ts` 期望不变，无 pins 时按空置顶读取且不报错。
+- [x] **AC-36**：Given 快照同时包含 Windows 路径项目与 WSL 路径项目，When 构建树视图，Then 仅保留单视图 ID `opencodeProjects.projects`，有快照时根行固定先 `section:windows`、后 `section:wsl`（全局状态行/清理行在前，footer 在后）；Windows 分区只含分类为 Windows 的项目，WSL 分区只含分类为 WSL 的项目；会话只挂所属项目；分区顺序不随更新时间、置顶、current、刷新改变。
+- [x] **AC-37**：Given 两分区各有项目与展开/置顶状态，When 用户在两区执行展开/折叠、QuickPick、快捷动作、置顶/取消置顶或 stale `×`，Then 两区共享同一快照、刷新、展开偏好、`showAll`、置顶偏好、current 与状态行；操作只作用于目标项目/会话，不出现双 coordinator/双 SSE/双刷新；分区行事件不写入项目 `expanded`。
+- [x] **AC-38**：Given `loading`/`discovering`/`recovering` 无快照，When 构建视图，Then 保持 `TreeView.message`（`Loading sessions…`/`Starting OpenCode service…`）且 `rows=[]`；首次 `error` 无快照时仅渲染可点击 `status:error` 重试行；存在快照（`live`/`degraded`/error-with-stale，包含空快照）时根始终输出两个分区行且顺序固定；某分区无合格项目时该分区显示占位行 `No Windows projects` 或 `No WSL projects`，不把项目移动到另一分区，空快照时两区均显示占位。
+- [x] **AC-39**：Given 两区合计 N 个合格项目，When 查看全局入口，Then `opencodeProjects.openSessionPicker` 跨两区列出全部合格会话，`opencodeProjects.refresh`/`retry` 共享同一刷新/恢复；全局 footer 位于两区之后，当且仅当 `totalProjects > limits.projects`（默认 6）时显示，label 为 `Show all N projects` 或 `Show recent 6`，N 为两区合格项目总数，`hiddenProjects` 为两区隐藏之和；切换后按 AC-44 重算两区可见项目；测试覆盖 6 项目无 footer、5+5（总 10）有 footer、7+7 有 footer 并切回恢复。
+- [x] **AC-40**：Given 升级前 `globalState` 已保存旧 `opencodeProjects.prefs = { expanded: [E], showAll: true }` 且无 pins key，When 加载新版本并渲染，Then 视图 ID `opencodeProjects.projects`、既有 6 命令 ID（`openSession`、`openSessionPicker`、`openMoreSessions`、`refresh`、`retry`、`toggleShowAll`）与两设置项（`opencodeProjects.distro`、`opencodeProjects.opencodePath`）均保持；`E` 中仍存在的 canonical 项目在所属分区保持展开，`showAll` 保持 true，旧 `parsePrefs` 返回值与原 `prefs.test.ts` 期望不变，无 pins 时按空置顶读取且不报错。
 - [ ] **AC-41**（手工验收）：Given 真实 Windows VS Code 安装新 VSIX 并包含旧展开状态，When 打开侧栏、展开/折叠两区项目、重载窗口、切换 Show all、执行 Open Session/Refresh/Retry，Then Windows 在上/WSL 在下固定、空区占位可见、旧展开与 Show all 保持、两区共享刷新无重复 SSE、点击项目/会话主行为不变。
 
 ## 边界与错误
@@ -80,8 +80,13 @@ owner: lobmag
 
 ## 实现与验证记录
 
-- 2026-12-28 初始 draft，冻结 AC-36 至 AC-41；实现与验证记录待 Red→Green 后补充。
+- 2026-12-28 初始 draft，冻结 AC-36 至 AC-41（commit `8e60e9a`）。
+- Red（模型/展示层）：更新旧 `model.test.ts`/`presenter.test.ts` 后运行 `npm run check` 失败，`tsc --noEmit` 报 `TS2305: Module model.ts has no exported member 'projectSectionForPath'`、`TS2339: Property 'sections' does not exist on type 'SidebarModel'`、`Property 'current' does not exist on type 'SidebarGroup'`、`'pins' does not exist in type 'BuildSidebarModelInput'/'Partial<TreeViewInput>'` 与 `'section'/'placeholder'/'stalePin'` 行类型不可赋值，退出码 2。
+- Green（模型/展示层与适配）：实现 `model.ts` 的 `projectSectionForPath`/`SidebarSection` 与固定双区模型、`presenter.ts` 的 section/placeholder/stale 行与 footer/QuickPick 策略；`tree.ts` 递归 section 节点、`getParent` 支持 section、分区展开事件不写 `expanded`；`commands.ts`、`pickers.ts`、`extension.ts` 与 l10n/清单接入后运行 `npm run check` 通过（249/249），`check.py --git --language` 输出 7 spec(s), 0 error(s), 0 warning(s)。
+- 验证（2026-12-28）：`npm run bundle` 生成单个 `dist/extension.js` 163.8kb；`npm run package` 生成 `release/opencode-wsl-vscode-sidebar.vsix`（12 files，56.45 KB），条目仅含清单、LICENSE、README、`package.json`、`package.nls*.json`、`dist/extension.js`、`l10n/bundle.l10n*.json` 与 `media/opencode.svg`，不含 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap、`node_modules/` 或 `RequirementDocument.md`。
+- AC-36 至 AC-40 已由自动化测试、清单静态断言与 VSIX 检查覆盖；AC-41 需真实 Windows VS Code 手工验收，保持未勾选，本规格状态保持 `active`。
 
 ## 变更记录
 
-- 2026-12-28 初始版本，冻结 AC-36 至 AC-41（status=draft）。
+- 2026-12-28 初始版本，冻结 AC-36 至 AC-41（status=draft，commit `8e60e9a`）
+- 2026-12-28 实现双区模型、presenter section/占位/footer、tree/commands/pickers/extension 接线与 0.3.0 清单；`npm run check` 249/249、`check.py` 0/0、bundle 与 VSIX 通过；status 改为 `active`，AC-36 至 AC-40 勾选，AC-41 保持手工待验

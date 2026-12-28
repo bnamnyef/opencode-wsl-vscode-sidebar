@@ -1,7 +1,7 @@
 ---
 id: pinning-and-recent-projects
 title: 项目/会话置顶与最近 6 个项目
-status: draft
+status: active
 created: 2026-12-28
 updated: 2026-12-28
 owner: lobmag
@@ -44,16 +44,16 @@ owner: lobmag
 
 ## 验收标准
 
-- [ ] **AC-42**：Given 合格项目 P（canonical key），When 用户置顶/取消置顶，Then 置顶集合持久化到独立 `globalState` 键 `opencodeProjects.pins` 的 `projects` 含/移除 canonical key，schema 为 `{ version: 1, projects: string[], sessions: string[] }`；重建控制器/新窗口/重启后保持；行 `pinned=true` 且显示置顶标记；旧 `opencodeProjects.prefs` 不被修改。
-- [ ] **AC-43**：Given 同一分区内项目含用户置顶项目与当前项目，When 构建项目顺序，Then 顺序为用户置顶项目中当前项目（若已置顶）第一、其余置顶按项目 `updated` 倒序且同值 canonical 升序 → 当前项目（若未置顶）→ 其余非置顶非当前按 `updated` 倒序、同值 canonical 升序；置顶行显示 `Pinned`；置顶不改变项目分区；无 pins/current 时旧排序兼容。
-- [ ] **AC-44**：Given Windows 分区含 1 个用户置顶项目 P、未置顶当前项目 C 与 8 个其余非置顶非当前项目 R，WSL 分区另有独立项目，且 `showAll=false`，When 构建两区可见项目，Then 每区可见为该区全部用户置顶 + 该区当前项目（若存在且未置顶）+ 该区其余非置顶非当前按 `updated` 倒序（同值 canonical 升序）最多 6 个；该例 Windows 可见 P+C+6R=8、分区总 10、hidden=2；`showAll=true` 两区显示全部合格项目，切回 `showAll=false` 恢复；`hiddenProjects` 为两区之和；项目总数/可见/hidden 按表驱动用例覆盖 0/1/6/7/8 及两区独立配额。
-- [ ] **AC-45**：Given 合格根会话 S1 属于项目 P，When 用户置顶/取消置顶 S1，Then 独立 pins 的 `sessions` 保存/移除 S1 ID，重建/重开窗口保持，`pinned=true`；归档会话、子会话、global `/` 会话、非快照 ID 即使出现在旧 pins 也不得显示为置顶/项目行；会话键按 ID 而非 projectID。
-- [ ] **AC-46**：Given 项目内同时有置顶与非置顶会话，When 构建顺序与 QuickPick 行，Then 项目树与项目 QuickPick 先输出全部置顶会话按 `time.updated` 倒序（同值 id 升序）再输出全部非置顶会话同排序，置顶会话带置顶标记；全局 QuickPick 保持 `time.updated` 倒序不因置顶重排；会话置顶不改变项目 `updated`、项目排序、项目置顶或当前项目，不产生当前会话自动置顶。
-- [ ] **AC-47**：Given 项目有 2 个置顶会话与 12 个非置顶会话，When 折叠，Then 显示 2 个置顶 + 最新 3 个非置顶，`… 9 more`；When 展开，Then 显示 2 个置顶 + 最新 10 个非置顶，`… 2 more`；无置顶时旧 3/10 行为保持；`hidden` 与 `… N more` 只统计被截断非置顶会话。
-- [ ] **AC-48**：Given 项目/会话行与扩展清单，When 用户悬停或右键执行置顶/取消置顶，Then 操作不触发展开/折叠、不调用 `openSession`、不创建终端、不写 `lastSessionID`、不改 `showAll`；仅合格项目/合格根会话可修改 pins；`view/item/context` 同时有 `inline` 与右键分组，contextValue 为 `opencode.project`/`opencode.project.pinned`/`opencode.session`/`opencode.session.pinned` 并命中对应 pin/unpin 命令；已置顶行提供 `×`（`$(close)`）取消置顶入口；静态 manifest 测试覆盖 pinned/unpinned 两类上下文。
-- [ ] **AC-49**：Given `opencodeProjects.pins` 含当前快照不存在的项目 key 或会话 ID，When 构建视图与刷新，Then 失效对象不作为项目/会话行出现在任一项目分区、不占最近 6 或会话配额或 footer 隐藏计数；在 `status === "live"` 且 `snapshot.truncated === false` 时为每个失效项输出独立清理行 `stalePin:project:`&lt;key&gt; 或 `stalePin:session:`&lt;id&gt;，每行提供 `×` 命令 `opencodeProjects.removePinnedItem` 删除对应单项，可另提供全部清理入口；在 `loading`/`discovering`/`recovering`/`degraded`/`error` 或 `snapshot.truncated === true` 时保留存储仅安全隐藏且不输出清理行；不得在每次 render/live 自动静默 prune；仅用户点击 `×` 或任何置顶/取消置顶写入时按最新 live 非截断快照 `pruneStalePins` 并持久化；刷新后稳定不崩溃。
-- [ ] **AC-50**：Given 同一 canonical 对应多个 projectID、旧版无 pins key 的偏好、缺失/损坏/非数组/重复/空串/含控制字符的 pins 数据，When 解析/序列化/匹配，Then 项目置顶按 canonical 匹配、会话按会话 ID；`parsePins` 返回去重且过滤非法项的 `{ projects, sessions }` 不抛错，`serializePins` 输出 `{ version: 1, projects, sessions }`；`projects` 超过 1000 条或 `sessions` 超过 20000 条时保留前 1000/20000 条有效去重项；旧 `opencodeProjects.prefs` 读取不变，`pins` 缺失为空；不读写 TUI 插件偏好。
-- [ ] **AC-51**：Given `lastSessionID` 指向当前项目 C（用户未置顶 C），When 构建视图并在刷新、定时重绘、置顶/取消置顶或会话置顶后重建，Then C 仍标记 current 并按 AC-43/AC-44 显示与自动展开；用户手动折叠 C 后后续刷新/重绘不自动重新展开，直到 current 变化；会话置顶不改变 current/transient 语义。
+- [x] **AC-42**：Given 合格项目 P（canonical key），When 用户置顶/取消置顶，Then 置顶集合持久化到独立 `globalState` 键 `opencodeProjects.pins` 的 `projects` 含/移除 canonical key，schema 为 `{ version: 1, projects: string[], sessions: string[] }`；重建控制器/新窗口/重启后保持；行 `pinned=true` 且显示置顶标记；旧 `opencodeProjects.prefs` 不被修改。
+- [x] **AC-43**：Given 同一分区内项目含用户置顶项目与当前项目，When 构建项目顺序，Then 顺序为用户置顶项目中当前项目（若已置顶）第一、其余置顶按项目 `updated` 倒序且同值 canonical 升序 → 当前项目（若未置顶）→ 其余非置顶非当前按 `updated` 倒序、同值 canonical 升序；置顶行显示 `Pinned`；置顶不改变项目分区；无 pins/current 时旧排序兼容。
+- [x] **AC-44**：Given Windows 分区含 1 个用户置顶项目 P、未置顶当前项目 C 与 8 个其余非置顶非当前项目 R，WSL 分区另有独立项目，且 `showAll=false`，When 构建两区可见项目，Then 每区可见为该区全部用户置顶 + 该区当前项目（若存在且未置顶）+ 该区其余非置顶非当前按 `updated` 倒序（同值 canonical 升序）最多 6 个；该例 Windows 可见 P+C+6R=8、分区总 10、hidden=2；`showAll=true` 两区显示全部合格项目，切回 `showAll=false` 恢复；`hiddenProjects` 为两区之和；项目总数/可见/hidden 按表驱动用例覆盖 0/1/6/7/8 及两区独立配额。
+- [x] **AC-45**：Given 合格根会话 S1 属于项目 P，When 用户置顶/取消置顶 S1，Then 独立 pins 的 `sessions` 保存/移除 S1 ID，重建/重开窗口保持，`pinned=true`；归档会话、子会话、global `/` 会话、非快照 ID 即使出现在旧 pins 也不得显示为置顶/项目行；会话键按 ID 而非 projectID。
+- [x] **AC-46**：Given 项目内同时有置顶与非置顶会话，When 构建顺序与 QuickPick 行，Then 项目树与项目 QuickPick 先输出全部置顶会话按 `time.updated` 倒序（同值 id 升序）再输出全部非置顶会话同排序，置顶会话带置顶标记；全局 QuickPick 保持 `time.updated` 倒序不因置顶重排；会话置顶不改变项目 `updated`、项目排序、项目置顶或当前项目，不产生当前会话自动置顶。
+- [x] **AC-47**：Given 项目有 2 个置顶会话与 12 个非置顶会话，When 折叠，Then 显示 2 个置顶 + 最新 3 个非置顶，`… 9 more`；When 展开，Then 显示 2 个置顶 + 最新 10 个非置顶，`… 2 more`；无置顶时旧 3/10 行为保持；`hidden` 与 `… N more` 只统计被截断非置顶会话。
+- [x] **AC-48**：Given 项目/会话行与扩展清单，When 用户悬停或右键执行置顶/取消置顶，Then 操作不触发展开/折叠、不调用 `openSession`、不创建终端、不写 `lastSessionID`、不改 `showAll`；仅合格项目/合格根会话可修改 pins；`view/item/context` 同时有 `inline` 与右键分组，contextValue 为 `opencode.project`/`opencode.project.pinned`/`opencode.session`/`opencode.session.pinned` 并命中对应 pin/unpin 命令；已置顶行提供 `×`（`$(close)`）取消置顶入口；静态 manifest 测试覆盖 pinned/unpinned 两类上下文。
+- [x] **AC-49**：Given `opencodeProjects.pins` 含当前快照不存在的项目 key 或会话 ID，When 构建视图与刷新，Then 失效对象不作为项目/会话行出现在任一项目分区、不占最近 6 或会话配额或 footer 隐藏计数；在 `status === "live"` 且 `snapshot.truncated === false` 时为每个失效项输出独立清理行 `stalePin:project:`&lt;key&gt; 或 `stalePin:session:`&lt;id&gt;，每行提供 `×` 命令 `opencodeProjects.removePinnedItem` 删除对应单项，可另提供全部清理入口；在 `loading`/`discovering`/`recovering`/`degraded`/`error` 或 `snapshot.truncated === true` 时保留存储仅安全隐藏且不输出清理行；不得在每次 render/live 自动静默 prune；仅用户点击 `×` 或任何置顶/取消置顶写入时按最新 live 非截断快照 `pruneStalePins` 并持久化；刷新后稳定不崩溃。
+- [x] **AC-50**：Given 同一 canonical 对应多个 projectID、旧版无 pins key 的偏好、缺失/损坏/非数组/重复/空串/含控制字符的 pins 数据，When 解析/序列化/匹配，Then 项目置顶按 canonical 匹配、会话按会话 ID；`parsePins` 返回去重且过滤非法项的 `{ projects, sessions }` 不抛错，`serializePins` 输出 `{ version: 1, projects, sessions }`；`projects` 超过 1000 条或 `sessions` 超过 20000 条时保留前 1000/20000 条有效去重项；旧 `opencodeProjects.prefs` 读取不变，`pins` 缺失为空；不读写 TUI 插件偏好。
+- [x] **AC-51**：Given `lastSessionID` 指向当前项目 C（用户未置顶 C），When 构建视图并在刷新、定时重绘、置顶/取消置顶或会话置顶后重建，Then C 仍标记 current 并按 AC-43/AC-44 显示与自动展开；用户手动折叠 C 后后续刷新/重绘不自动重新展开，直到 current 变化；会话置顶不改变 current/transient 语义。
 - [ ] **AC-53**（手工验收）：Given 真实 Windows VS Code，When 置顶/取消置顶项目与会话、跨 Reload/重开窗口验证持久化、每区最近 6/置顶不占额、会话置顶不占 3/10 与 `… N more`、归档/删除会话或移除项目后失效隐藏与逐项 `×` 删除、离线/降级不清理、旧偏好升级后展开状态保持，Then 排序/标记/配额/清理/持久化符合 AC-42..AC-51，置顶与 `×` 不触发展开或会话终端，UI 菜单 hover/右键均可见可用。
 
 ## 边界与错误
@@ -95,8 +95,16 @@ owner: lobmag
 
 ## 实现与验证记录
 
-- 2026-12-28 初始 draft，冻结 AC-42 至 AC-51 与 AC-53；实现与验证记录待 Red→Green 后补充。
+- 2026-12-28 初始 draft，冻结 AC-42 至 AC-51 与 AC-53（commit `8e60e9a`）。
+- Red（pins）：新增 `test/core/pins.test.ts` 后运行 `npm run check`，`tsc --noEmit` 报 `TS2307: Cannot find module '../../src/core/pins.ts'`，退出码 2。
+- Green（pins）：实现 `src/core/pins.ts`（常量、`parsePins`/`serializePins`、置顶 set/toggle、`findStalePins`/`pruneStalePins`）后 `npm run check` 通过（233 个测试）。
+- Red（排序/配额/presenter）：更新 `model.test.ts`/`presenter.test.ts` 后 `npm run check` 报 `TS2305`（缺少 `projectSectionForPath`）、`TS2339`（`sections`/`current`/`pinned` 字段缺失）、`TS2353`（`pins` 输入缺失）与行类型不可赋值，退出码 2。Green 后新增当前项目不占 6 配额（8 项目可见 7/hidden 1）、AC-44 表驱动 0/1/6/7/8、两区独立配额、2 置顶 + 12 非置顶折叠/展开与 QuickPick 排序/标记/失效行断言通过。
+- Red（适配/清单）：更新 `manifest.test.ts` 后 `node --test test/core/manifest.test.ts` 5 项失败（版本非 0.3.0、缺少 5 个置顶/清理命令与精确 contextValue 菜单、NLS/l10n 新键缺失、pins 注入/树/命令静态断言失败）。
+- Green（适配/清单）：实现 `createPinsStore(globalState)` 注入 tree 与 commands、commands 置顶/清理参数提取与写入时 `pruneStalePins` 持久化、pickers 置顶标记、l10n/NLS 中英文资源、`package.json`/`package-lock.json` 版本 `0.3.0`、`view/item/context` inline 与右键菜单及全部新命令 `commandPalette when:false`；`npm run check` 通过（249/249）。
+- 验证（2026-12-28）：`python3 "$HOME/.config/opencode/skills/doc-tdd/scripts/check.py" --git --language` 输出 7 spec(s), 0 error(s), 0 warning(s)；`npm run bundle` 生成 `dist/extension.js` 163.8kb；`npm run package` 生成 `release/opencode-wsl-vscode-sidebar.vsix`（12 个条目，56.45 KB），仅含清单、LICENSE、README、`package.json`、`package.nls*.json`、`dist/extension.js`、`l10n/bundle.l10n*.json` 与 `media/opencode.svg`，不含 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap、`node_modules/` 或 `RequirementDocument.md`。
+- AC-42 至 AC-51 已由自动化测试与静态断言覆盖；AC-53 需真实 Windows VS Code 手工验收，保持未勾选，本规格状态保持 `active`。
 
 ## 变更记录
 
-- 2026-12-28 初始版本，冻结 AC-42 至 AC-51 与 AC-53（status=draft）。
+- 2026-12-28 初始版本，冻结 AC-42 至 AC-51 与 AC-53（status=draft，commit `8e60e9a`）
+- 2026-12-28 实现 pins 核心、模型排序/配额、presenter 置顶/失效行/QuickPick、tree/commands/pickers/extension/l10n/清单接线与 0.3.0 版本；`npm run check` 249/249、`check.py` 0/0、bundle 与 VSIX 通过；status 改为 `active`，AC-42 至 AC-51 勾选，AC-53 保持手工待验

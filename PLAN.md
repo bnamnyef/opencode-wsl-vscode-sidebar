@@ -526,7 +526,7 @@ opencode-wsl-vscode-sidebar/
 - 范围：单 TreeView `opencodeProjects.projects` 固定 `section:windows` → `section:wsl`，空区占位 `No Windows projects` / `No WSL projects`，全局 footer 仅当两区合格项目总数大于 6；新增 `src/core/pins.ts` 与独立 `opencodeProjects.pins`（`{ version: 1, projects, sessions }`），项目/会话置顶排序、每区最近 6（置顶与当前不占额）、会话 3/10 配额（置顶不占、hidden 只计非置顶截断）、QuickPick 策略、逐项失效行 `stalePin:*` 与 `×`、不自动静默 prune、写入时按最新 `live` 非截断快照 prune；旧 `opencodeProjects.prefs` 形状不变。
 - 适配与清单：`tree.ts` 支持 section/占位/stale 行、`getParent`、`createPinsStore(globalState)` 注入；`commands.ts` 新命令 `pinProject`/`unpinProject`/`pinSession`/`unpinSession`/`removePinnedItem` 参数安全提取与校验；`pickers.ts` 置顶排序与标记；`l10n`/NLS 中英文完整；`package.json`/`package-lock.json` 版本 `0.3.0` 与 `view/item/context` inline/右键菜单；保留视图 ID、既有 6 命令、2 设置、`capabilities`、`extensionKind` 与 `activationEvents`。
 - 测试：新增 `test/core/pins.test.ts`；更新 `model.test.ts`（当前不占 6、分区排序与配额矩阵）、`presenter.test.ts`（section 根结构/占位/footer 6/7/5+5/逐项 stale ×/contextValue/QuickPick）、`manifest.test.ts`（新命令/菜单/contextValue/版本/适配静态断言）；`prefs.test.ts` 旧断言不变。
-- 验证：`npm run check`（Node 24）、`check.py --git --language`、`npm run bundle`、`npm run package` 与 VSIX 条目检查记录见 `docs/specs/pinning-and-recent-projects.md` 实现与验证记录及本 run 报告。
+- 验证：`npm run check`（Node 24）249/249 通过；`check.py --git --language` 7 spec(s), 0 error(s), 0 warning(s)；`npm run bundle` 生成 `dist/extension.js` 163.8kb；`npm run package` 生成 VSIX 12 个条目（56.45 KB），无 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap、`node_modules/` 或 `RequirementDocument.md`；详见 `docs/specs/pinning-and-recent-projects.md` 实现与验证记录。
 - 待验：AC-41（真实 Windows 双树渲染/旧展开/Show all/共享刷新）、AC-53（真实 Windows 置顶/清理/持久化）与旧 AC-12/AC-35 保持手工未勾选；不实现终端检测与自动恢复（留待 v0.4.0/v0.5.0）。
 
 ## 13. v0.2.0 实施与验证记录
