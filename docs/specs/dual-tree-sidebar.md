@@ -87,6 +87,9 @@ owner: lobmag
 - AC-36 至 AC-40 已由自动化测试、清单静态断言与 VSIX 检查覆盖；AC-41 需真实 Windows VS Code 手工验收，保持未勾选，本规格状态保持 `active`。
 - 2026-12-28 P3 收敛补丁：`src/core/pin-commands.ts` 表驱动行为测试覆盖 TreeNode/行/字符串参数、严格 `row.kind` 校验、Windows/WSL 合格项目与根会话、no-op 与 live 非截断 prune 门控及无副作用；`tree.ts` 显式排除 section 主命令并继续只读注入的 `src/vscode/pins-store.ts`；section 标签 `Windows`/`WSL` 纳入 `localizeTreeLabel` 与中英文 l10n 资源；补非数组 pins 模型防御、`recovering` running-flags 与 AC-47 折叠态断言；manifest 静态断言补充 `pin-commands.ts`/`pins-store.ts` 与无 vscode 值导入检查，未放宽旧断言。
 - 2026-12-28 最终验证（263 个测试）：`npm run check` 263/263 通过；`check.py --git --language` 7 spec(s), 0 error(s), 0 warning(s)；`npm run bundle` 166.8kb；`npm run package` 生成 12 条目 VSIX（57.25 KB）；AC-41 保持手工未勾选，规格保持 `active`。
+- 2026-12-28 computer use 自动化验收（真实 Windows VS Code 1.143 + Remote-WSL，Windows 本地扩展宿主安装 `0.3.0` VSIX；截图保存于 `C:\Users\admin\AppData\Local\Temp\opencode-030-*.png`）：
+  - 已验证：重载后 `exthost.log` 记录本扩展 `activationEvent: 'onStartupFinished'` 与 `onView:opencodeProjects.projects`，无本扩展新增错误；侧栏固定 Windows 在上、WSL 在下；旧 `opencodeProjects.prefs = { expanded: [6 项], showAll: false }` 在重载、展开/折叠、Show all 切换、置顶/清理操作与整窗重启后保持；折叠与恢复 Windows 分区不写入 `expanded`；展开/折叠 Windows 项目 `MyCiv` 与 WSL 项目 `opencode-wsl-vscode-sidebar` 正常写回对应 canonical 并恢复原列表；点击 footer 切换 `showAll=true` 后两区显示全部 55 个项目且旧展开项（如 `/mnt/d/temp/apk`、`/home/lobmag/projects`、`/home/lobmag/projects/deepseek-search`）保持展开，滚到底点击“显示最近 6 个”恢复 `showAll=false`；顶部搜索按钮打开跨 Windows/WSL 两区的全局 QuickPick（搜索 `WeChatArchive` 显示 `/mnt/d/Project_BaiRN/WeChatArchive_v261114` 会话，初始列表含 `/home/lobmag/projects/...` 会话），Escape 无副作用；顶部刷新按钮与命令面板“重试连接”执行后侧栏正常且日志无新增错误；项目行点击仍只展开/折叠，未触发会话终端或 `lastSessionID` 写入。
+  - 未直接观测（保留手工未勾选）：真实数据两区均有项目，空区占位行 `No Windows projects`/`No WSL projects` 在真实界面不可见（由 presenter 自动化测试覆盖）；点击会话行启动终端的主行为本次未执行（避免创建真实 OpenCode 终端，沿用既有自动化与 v0.1/v0.2 验收）；未对 SSE 连接数量做抓包计数，仅确认共享单视图刷新行为与静态单 coordinator 断言。AC-41 保持 `- [ ]`。
 
 ## 变更记录
 
