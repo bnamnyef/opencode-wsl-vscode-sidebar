@@ -325,25 +325,47 @@ test("v0.3.0 adapter injects pins storage, renders sections/stale rows, and neve
   assert.equal(treeSource.includes("pruneStalePins"), false)
   assert.equal(/\.pins\.write\(/.test(treeSource), false)
 
+  assert.equal(existsSync(join(root, "src/core/pin-commands.ts")), true)
+  assert.equal(existsSync(join(root, "test/core/pin-commands.test.ts")), true)
+  const pinCommandsSource = readSource("src/core/pin-commands.ts")
+  for (const expected of [
+    "export function extractPinProjectKey",
+    "export function extractPinSessionID",
+    "export function extractStalePinTarget",
+    "export function extractRemovePinTarget",
+    "export function eligiblePinIdentity",
+    "export function shouldPrunePins",
+    "export function planPinCommand",
+    "pruneStalePins",
+    "setProjectPinned",
+    "setSessionPinned",
+  ]) {
+    assert.equal(
+      pinCommandsSource.includes(expected),
+      true,
+      `pin-commands.ts missing ${expected}`,
+    )
+  }
+  assert.equal(/(?:from\s+|import\s*\(\s*|require\s*\(\s*)["']vscode/.test(pinCommandsSource), false)
+  assert.equal(/(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'][^"']*\/vscode\//.test(pinCommandsSource), false)
+
   const commandsSource = readSource("src/vscode/commands.ts")
   for (const id of PIN_COMMANDS) {
     assert.equal(commandsSource.includes(id.slice("opencodeProjects.".length)), true, id)
   }
   for (const expected of [
-    "pruneStalePins",
-    "setProjectPinned",
-    "setSessionPinned",
+    "planPinCommand(",
     "serializePins",
     "removePinnedItem",
-    "host.pins",
+    "host.pins.read()",
+    "host.pins.write(",
+    "host.tree.render()",
   ]) {
     assert.equal(commandsSource.includes(expected), true, `commands missing ${expected}`)
   }
-  assert.match(commandsSource, /extractPinnedProjectKey|extractPinProject/)
-  assert.match(commandsSource, /extractPinnedSessionID|extractPinSession/)
-  const pinBlockStart = commandsSource.indexOf("async function pinProjectCommand")
+  const pinBlockStart = commandsSource.indexOf("async function applyPinOperation")
   const pinBlockEnd = commandsSource.indexOf("async function openTargetCommand", pinBlockStart)
-  assert.ok(pinBlockStart >= 0, "expected pinProjectCommand")
+  assert.ok(pinBlockStart >= 0, "expected applyPinOperation")
   assert.ok(pinBlockEnd > pinBlockStart, "expected pin handlers before openTargetCommand")
   const pinBlock = commandsSource.slice(pinBlockStart, pinBlockEnd)
   for (const forbidden of [

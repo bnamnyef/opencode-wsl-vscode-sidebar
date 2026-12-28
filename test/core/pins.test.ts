@@ -148,6 +148,27 @@ test("set/toggle session pins persist session IDs and ignore invalid IDs", () =>
   }
 })
 
+test("set/toggle normalize dirty input on no-change while preserving identity for clean pins", () => {
+  const dirty = {
+    projects: ["/a", "/a", "", "/bad\u0000key"],
+    sessions: ["ses_1", "ses_1", "ses_\u0000bad"],
+  } as unknown as { projects: string[]; sessions: string[] }
+  const normalized = setProjectPinned(dirty, "/a", true)
+  assert.deepEqual(normalized, { projects: ["/a"], sessions: ["ses_1"] })
+  assert.notEqual(normalized, dirty)
+  const clean = normalized
+  assert.equal(setProjectPinned(clean, "/a", true), clean)
+  assert.equal(setProjectPinned(clean, "", true), clean)
+  assert.equal(setSessionPinned(clean, "ses_1", true), clean)
+  assert.equal(setSessionPinned(clean, "ses_\u0000bad", true), clean)
+  assert.equal(toggleProjectPinned(clean, "/a").projects.length, 0)
+  assert.equal(toggleSessionPinned(clean, "ses_1").sessions.length, 0)
+  // Invalid key with dirty input still returns a normalized copy.
+  const invalidOnDirty = setProjectPinned(dirty, "", true)
+  assert.deepEqual(invalidOnDirty, { projects: ["/a"], sessions: ["ses_1"] })
+  assert.notEqual(invalidOnDirty, dirty)
+})
+
 test("set pins never exceeds frozen capacity limits", () => {
   const projects = Array.from({ length: MAX_PINNED_PROJECTS }, (_, index) => `/p${index}`)
   const atLimit = parsePins({ projects, sessions: [] })

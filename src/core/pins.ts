@@ -92,13 +92,40 @@ export function serializePins(pins: Pins): SerializedPins {
   }
 }
 
+function sameCleanPins(input: Pins, current: Pins): boolean {
+  const raw = input as unknown as
+    | { projects?: unknown; sessions?: unknown }
+    | null
+    | undefined
+  if (!raw || !Array.isArray(raw.projects) || !Array.isArray(raw.sessions)) {
+    return false
+  }
+  if (
+    raw.projects.length !== current.projects.length ||
+    raw.sessions.length !== current.sessions.length
+  ) {
+    return false
+  }
+  return (
+    raw.projects.every((item, index) => item === current.projects[index]) &&
+    raw.sessions.every((item, index) => item === current.sessions[index])
+  )
+}
+
+/** Return the same clean reference for clean input, or the normalized copy. */
+function normalizedOrSame(pins: Pins, current: Pins = parsePins(pins)): Pins {
+  return sameCleanPins(pins, current) ? pins : current
+}
+
 export function setProjectPinned(pins: Pins, key: string, pinned: boolean): Pins {
-  if (!isValidPinItem(key)) return pins
   const current = parsePins(pins)
+  if (!isValidPinItem(key)) return normalizedOrSame(pins, current)
   const has = current.projects.includes(key)
-  if (pinned === has) return pins
+  if (pinned === has) return normalizedOrSame(pins, current)
   if (pinned) {
-    if (current.projects.length >= MAX_PINNED_PROJECTS) return pins
+    if (current.projects.length >= MAX_PINNED_PROJECTS) {
+      return normalizedOrSame(pins, current)
+    }
     return {
       projects: [...current.projects, key],
       sessions: current.sessions,
@@ -111,12 +138,14 @@ export function setProjectPinned(pins: Pins, key: string, pinned: boolean): Pins
 }
 
 export function setSessionPinned(pins: Pins, sessionID: string, pinned: boolean): Pins {
-  if (!isValidPinItem(sessionID)) return pins
   const current = parsePins(pins)
+  if (!isValidPinItem(sessionID)) return normalizedOrSame(pins, current)
   const has = current.sessions.includes(sessionID)
-  if (pinned === has) return pins
+  if (pinned === has) return normalizedOrSame(pins, current)
   if (pinned) {
-    if (current.sessions.length >= MAX_PINNED_SESSIONS) return pins
+    if (current.sessions.length >= MAX_PINNED_SESSIONS) {
+      return normalizedOrSame(pins, current)
+    }
     return {
       projects: current.projects,
       sessions: [...current.sessions, sessionID],
@@ -129,14 +158,14 @@ export function setSessionPinned(pins: Pins, sessionID: string, pinned: boolean)
 }
 
 export function toggleProjectPinned(pins: Pins, key: string): Pins {
-  if (!isValidPinItem(key)) return pins
   const current = parsePins(pins)
+  if (!isValidPinItem(key)) return normalizedOrSame(pins, current)
   return setProjectPinned(pins, key, !current.projects.includes(key))
 }
 
 export function toggleSessionPinned(pins: Pins, sessionID: string): Pins {
-  if (!isValidPinItem(sessionID)) return pins
   const current = parsePins(pins)
+  if (!isValidPinItem(sessionID)) return normalizedOrSame(pins, current)
   return setSessionPinned(pins, sessionID, !current.sessions.includes(sessionID))
 }
 
