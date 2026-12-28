@@ -11,6 +11,11 @@
   "command.toggleShowAll.title": "切换显示全部项目",
   "command.openTargetCurrentWindow.title": "在当前窗口终端中打开目标",
   "command.openTargetNewWindow.title": "在新窗口中连接目标",
+  "command.pinProject.title": "置顶项目",
+  "command.unpinProject.title": "取消置顶项目",
+  "command.pinSession.title": "置顶会话",
+  "command.unpinSession.title": "取消置顶会话",
+  "command.removePinnedItem.title": "移除失效置顶",
   "config.title": "OpenCode WSL 侧栏",
   "config.distro.description": "用于 OpenCode 发现与终端的 WSL 发行版名称。留空使用默认 WSL 发行版。",
   "config.opencodePath.description": "WSL 内 `opencode` 可执行文件的绝对路径。留空时通过 WSL 登录 shell 解析一次。"

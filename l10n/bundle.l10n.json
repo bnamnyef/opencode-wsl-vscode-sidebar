@@ -48,5 +48,17 @@
   "Running": "Running",
   "Select an OpenCode session": "Select an OpenCode session",
   "Select a session in {0}": "Select a session in {0}",
-  "Select a session in this project": "Select a session in this project"
+  "Select a session in this project": "Select a session in this project",
+  "Loading sessions…": "Loading sessions…",
+  "Starting OpenCode service…": "Starting OpenCode service…",
+  "No Windows projects": "No Windows projects",
+  "No WSL projects": "No WSL projects",
+  "Windows projects": "Windows projects",
+  "WSL projects": "WSL projects",
+  "Stale pinned project": "Stale pinned project",
+  "Stale pinned session": "Stale pinned session",
+  "Stale pinned project: {0}": "Stale pinned project: {0}",
+  "Stale pinned session: {0}": "Stale pinned session: {0}",
+  "Pinned": "Pinned",
+  "OpenCode: invalid pin.": "OpenCode: invalid pin."
 }

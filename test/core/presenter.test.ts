@@ -1427,3 +1427,33 @@ test("current unpinned project remains current and auto-expanded after pin chang
   assert.equal(changedPins.currentKey, "/mnt/c/cur")
   assert.equal(projectRowsOf(changedPins)[1].expanded, false)
 })
+
+// @spec:dual-tree-sidebar @ac:AC-37 @ac:AC-40
+test("legacy prefs expanded/showAll work across both sections with missing pins", () => {
+  const snapshot = makeSnapshot({
+    projects: [
+      makeProject("pw", "/mnt/c/work", "Win"),
+      makeProject("pl", "/home/me/work", "WSL"),
+    ],
+    sessions: [
+      makeSession("ses_w", "pw", "/mnt/c/work", NOW - 1_000, { title: "Win session" }),
+      makeSession("ses_l", "pl", "/home/me/work", NOW - 2_000, { title: "WSL session" }),
+    ],
+  })
+  const legacyPrefs = { expanded: ["/mnt/c/work", "/home/me/work"], showAll: true }
+  const view = buildTreeView(
+    treeInput({ snapshot, prefs: legacyPrefs, lastSessionID: "ses_w" }),
+  )
+  assert.equal(view.model?.showAll, true)
+  const projects = projectRowsOf(view)
+  assert.deepEqual(
+    projects.map((row) => [row.projectKey, row.expanded, row.current, row.pinned]),
+    [
+      ["/mnt/c/work", true, true, false],
+      ["/home/me/work", true, false, false],
+    ],
+  )
+  assert.equal(ofKind(projects[0].children, "session").length, 1)
+  assert.equal(ofKind(projects[1].children, "session").length, 1)
+  assert.equal(ofKind(view.rows, "stalePin").length, 0)
+})

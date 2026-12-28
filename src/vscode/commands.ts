@@ -17,10 +17,23 @@ import {
   type DirectoryActionMode,
   type DirectoryActionPorts,
 } from "../core/directory-actions.ts"
+import {
+  groupSessions,
+  projectSectionForPath,
+  type ProjectLike,
+  type SessionLike,
+} from "../core/model.ts"
+import {
+  pruneStalePins,
+  serializePins,
+  setProjectPinned,
+  setSessionPinned,
+  type Pins,
+} from "../core/pins.ts"
 import { pickGlobalSession, pickProjectSession } from "./pickers.ts"
 import type { TerminalLauncher } from "./terminal.ts"
 import { UNTRUSTED_WORKSPACE_MESSAGE } from "./terminal.ts"
-import { LAST_SESSION_KEY } from "./tree.ts"
+import { LAST_SESSION_KEY, type PinsStore } from "./tree.ts"
 import { localizeMessage } from "./l10n.ts"
 
 export const COMMAND_IDS = {
@@ -32,11 +45,16 @@ export const COMMAND_IDS = {
   toggleShowAll: "opencodeProjects.toggleShowAll",
   openTargetCurrentWindow: "opencodeProjects.openTargetCurrentWindow",
   openTargetNewWindow: "opencodeProjects.openTargetNewWindow",
+  pinProject: "opencodeProjects.pinProject",
+  unpinProject: "opencodeProjects.unpinProject",
+  pinSession: "opencodeProjects.pinSession",
+  unpinSession: "opencodeProjects.unpinSession",
+  removePinnedItem: "opencodeProjects.removePinnedItem",
 } as const
 
 export type CommandsCoordinator = Pick<
   Coordinator,
-  "getSnapshot" | "getLaunchConfig" | "sessionExists" | "refresh" | "retry"
+  "getState" | "getSnapshot" | "getLaunchConfig" | "sessionExists" | "refresh" | "retry"
 >
 
 export type CommandsTree = {
@@ -50,6 +68,7 @@ export type CommandHost = {
   terminal: TerminalLauncher
   workspaceState: Pick<vscode.Memento, "update">
   directoryTargets: DirectoryActionPorts
+  pins: PinsStore
 }
 
 function fireAndForget(promise: Promise<void> | PromiseLike<void> | void): void {
@@ -96,6 +115,78 @@ function extractProjectKey(arg: unknown): string | undefined {
   if (typeof arg === "string") return arg.length > 0 ? arg : undefined
   const value = asRecord(arg)?.projectKey
   return typeof value === "string" && value.length > 0 ? value : undefined
+}
+
+function unwrapRowArgument(arg: unknown): unknown {
+  if (typeof arg === "string") return arg
+  const outer = asRecord(arg)
+  if (outer && Object.prototype.hasOwnProperty.call(outer, "row")) return outer.row
+  return arg
+}
+
+function extractPinProjectKey(arg: unknown): string | undefined {
+  const value = unwrapRowArgument(arg)
+  if (typeof value === "string") return value.length > 0 ? value : undefined
+  const record = asRecord(value)
+  if (!record) return undefined
+  const projectKey = record.projectKey
+  return typeof projectKey === "string" && projectKey.length > 0
+    ? projectKey
+    : undefined
+}
+
+function extractPinSessionID(arg: unknown): string | undefined {
+  const value = unwrapRowArgument(arg)
+  if (typeof value === "string") return value.length > 0 ? value : undefined
+  const record = asRecord(value)
+  if (!record) return undefined
+  const sessionID = record.sessionID
+  return typeof sessionID === "string" && sessionID.length > 0
+    ? sessionID
+    : undefined
+}
+
+type RemovePinTarget =
+  | { kind: "project"; value: string }
+  | { kind: "session"; value: string }
+  | { kind: "unknown"; value: string }
+
+function extractRemovePinTarget(arg: unknown): RemovePinTarget | undefined {
+  const value = unwrapRowArgument(arg)
+  if (typeof value === "string") {
+    return value.length > 0 ? { kind: "unknown", value } : undefined
+  }
+  const record = asRecord(value)
+  if (!record) return undefined
+  if (record.pinKind === "project") {
+    const key = record.projectKey ?? record.key
+    if (typeof key === "string" && key.length > 0) return { kind: "project", value: key }
+  }
+  if (record.pinKind === "session") {
+    const id = record.sessionID ?? record.key
+    if (typeof id === "string" && id.length > 0) return { kind: "session", value: id }
+  }
+  if (typeof record.projectKey === "string" && record.projectKey.length > 0) {
+    return { kind: "project", value: record.projectKey }
+  }
+  if (typeof record.sessionID === "string" && record.sessionID.length > 0) {
+    return { kind: "session", value: record.sessionID }
+  }
+  return undefined
+}
+
+function eligiblePinSets(snapshot: {
+  sessions: readonly SessionLike[]
+  projects: readonly ProjectLike[]
+}): { projects: Set<string>; sessions: Set<string> } {
+  const projects = new Set<string>()
+  const sessions = new Set<string>()
+  for (const group of groupSessions(snapshot.sessions, snapshot.projects)) {
+    if (projectSectionForPath(group.key) === undefined) continue
+    projects.add(group.key)
+    for (const session of group.sessions) sessions.add(session.id)
+  }
+  return { projects, sessions }
 }
 
 function ensureTrusted(): boolean {
@@ -229,7 +320,7 @@ export function registerCommands(host: CommandHost): vscode.Disposable {
       info("OpenCode: sessions are not loaded yet.")
       return
     }
-    const selection = await pickGlobalSession(snapshot, Date.now())
+    const selection = await pickGlobalSession(snapshot, Date.now(), host.pins.read())
     if (selection.kind === "cancelled") return
     if (selection.kind === "unavailable") {
       info("OpenCode: no sessions available.")
@@ -249,7 +340,12 @@ export function registerCommands(host: CommandHost): vscode.Disposable {
       info("OpenCode: sessions are not loaded yet.")
       return
     }
-    const selection = await pickProjectSession(snapshot, projectKey, Date.now())
+    const selection = await pickProjectSession(
+      snapshot,
+      projectKey,
+      Date.now(),
+      host.pins.read(),
+    )
     if (selection.kind === "cancelled") return
     if (selection.kind === "unavailable") {
       info("OpenCode: no sessions available for this project.")
@@ -276,6 +372,102 @@ export function registerCommands(host: CommandHost): vscode.Disposable {
 
   async function toggleShowAllCommand(): Promise<void> {
     await host.tree.toggleShowAll()
+  }
+
+  async function writePins(mutator: (current: Pins) => Pins): Promise<void> {
+    const current = host.pins.read()
+    const next = mutator(current)
+    if (next === current) return
+    const snapshot = host.coordinator.getSnapshot()
+    const state = host.coordinator.getState()
+    const finalPins =
+      snapshot && state.status === "live" && snapshot.truncated === false
+        ? pruneStalePins(next, snapshot)
+        : next
+    await host.pins.write(serializePins(finalPins))
+    host.tree.render()
+  }
+
+  async function pinProjectCommand(arg?: unknown): Promise<void> {
+    const projectKey = extractPinProjectKey(arg)
+    const snapshot = host.coordinator.getSnapshot()
+    if (
+      !projectKey ||
+      !snapshot ||
+      !eligiblePinSets(snapshot).projects.has(projectKey)
+    ) {
+      warn("OpenCode: invalid project.")
+      return
+    }
+    await writePins((pins) => setProjectPinned(pins, projectKey, true))
+  }
+
+  async function unpinProjectCommand(arg?: unknown): Promise<void> {
+    const projectKey = extractPinProjectKey(arg)
+    const snapshot = host.coordinator.getSnapshot()
+    if (
+      !projectKey ||
+      !snapshot ||
+      !eligiblePinSets(snapshot).projects.has(projectKey)
+    ) {
+      warn("OpenCode: invalid project.")
+      return
+    }
+    await writePins((pins) => setProjectPinned(pins, projectKey, false))
+  }
+
+  async function pinSessionCommand(arg?: unknown): Promise<void> {
+    const sessionID = extractPinSessionID(arg)
+    const snapshot = host.coordinator.getSnapshot()
+    if (
+      !sessionID ||
+      !snapshot ||
+      !eligiblePinSets(snapshot).sessions.has(sessionID)
+    ) {
+      warn("OpenCode: invalid session.")
+      return
+    }
+    await writePins((pins) => setSessionPinned(pins, sessionID, true))
+  }
+
+  async function unpinSessionCommand(arg?: unknown): Promise<void> {
+    const sessionID = extractPinSessionID(arg)
+    const snapshot = host.coordinator.getSnapshot()
+    if (
+      !sessionID ||
+      !snapshot ||
+      !eligiblePinSets(snapshot).sessions.has(sessionID)
+    ) {
+      warn("OpenCode: invalid session.")
+      return
+    }
+    await writePins((pins) => setSessionPinned(pins, sessionID, false))
+  }
+
+  async function removePinnedItemCommand(arg?: unknown): Promise<void> {
+    const target = extractRemovePinTarget(arg)
+    if (!target) {
+      warn("OpenCode: invalid pin.")
+      return
+    }
+    const current = host.pins.read()
+    if (target.kind === "project") {
+      await writePins((pins) => setProjectPinned(pins, target.value, false))
+      return
+    }
+    if (target.kind === "session") {
+      await writePins((pins) => setSessionPinned(pins, target.value, false))
+      return
+    }
+    if (current.projects.includes(target.value)) {
+      await writePins((pins) => setProjectPinned(pins, target.value, false))
+      return
+    }
+    if (current.sessions.includes(target.value)) {
+      await writePins((pins) => setSessionPinned(pins, target.value, false))
+      return
+    }
+    host.tree.render()
   }
 
   async function openTargetCommand(
@@ -319,6 +511,26 @@ export function registerCommands(host: CommandHost): vscode.Disposable {
     vscode.commands.registerCommand(
       COMMAND_IDS.openTargetNewWindow,
       safe((arg?: unknown) => openTargetCommand("new-window", arg)),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.pinProject,
+      safe(pinProjectCommand),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.unpinProject,
+      safe(unpinProjectCommand),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.pinSession,
+      safe(pinSessionCommand),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.unpinSession,
+      safe(unpinSessionCommand),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.removePinnedItem,
+      safe(removePinnedItemCommand),
     ),
   ]
   return vscode.Disposable.from(...registrations)

@@ -4,6 +4,7 @@
  */
 import * as vscode from "vscode"
 import type { Snapshot } from "../core/contract.ts"
+import type { Pins } from "../core/pins.ts"
 import {
   buildGlobalPickerRows,
   buildProjectPickerRows,
@@ -31,10 +32,21 @@ function quickPickIcon(kind: QuickPickIconKind): vscode.ThemeIcon {
   )
 }
 
+function localizeDescription(description: string): string {
+  return description
+    .split(" · ")
+    .map((segment) => {
+      if (segment === "Running") return t("Running")
+      if (segment === "Pinned") return t("Pinned")
+      return segment
+    })
+    .join(" · ")
+}
+
 export function toQuickPickItems(rows: readonly QuickPickRow[]): SessionQuickPickItem[] {
   return rows.map((row) => ({
     label: row.label,
-    description: row.description.replace(/ · Running$/, ` · ${t("Running")}`),
+    description: localizeDescription(row.description),
     detail: row.detail,
     iconPath: quickPickIcon(row.icon),
     row,
@@ -59,9 +71,10 @@ async function showPicker(
 export async function pickGlobalSession(
   snapshot: Snapshot | undefined,
   now: number,
+  pins?: Pins,
 ): Promise<PickerSelection> {
   if (!snapshot) return { kind: "unavailable" }
-  const rows = buildGlobalPickerRows({ snapshot, now })
+  const rows = buildGlobalPickerRows({ snapshot, now, pins })
   return showPicker(rows, t("Select an OpenCode session"))
 }
 
@@ -70,9 +83,10 @@ export async function pickProjectSession(
   snapshot: Snapshot | undefined,
   projectKey: string,
   now: number,
+  pins?: Pins,
 ): Promise<PickerSelection> {
   if (!snapshot) return { kind: "unavailable" }
-  const rows = buildProjectPickerRows({ snapshot, projectKey, now })
+  const rows = buildProjectPickerRows({ snapshot, projectKey, now, pins })
   const projectName = rows[0]?.projectName
   const placeHolder = projectName
     ? t("Select a session in {0}", projectName)

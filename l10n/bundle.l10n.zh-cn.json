@@ -48,5 +48,17 @@
   "Running": "运行中",
   "Select an OpenCode session": "选择 OpenCode 会话",
   "Select a session in {0}": "选择 {0} 中的会话",
-  "Select a session in this project": "选择此项目中的会话"
+  "Select a session in this project": "选择此项目中的会话",
+  "Loading sessions…": "正在加载会话…",
+  "Starting OpenCode service…": "正在启动 OpenCode 服务…",
+  "No Windows projects": "没有 Windows 项目",
+  "No WSL projects": "没有 WSL 项目",
+  "Windows projects": "Windows 项目",
+  "WSL projects": "WSL 项目",
+  "Stale pinned project": "失效的置顶项目",
+  "Stale pinned session": "失效的置顶会话",
+  "Stale pinned project: {0}": "失效的置顶项目：{0}",
+  "Stale pinned session: {0}": "失效的置顶会话：{0}",
+  "Pinned": "已置顶",
+  "OpenCode: invalid pin.": "OpenCode：置顶项无效。"
 }
