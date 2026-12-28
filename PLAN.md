@@ -1,6 +1,6 @@
 # opencode-wsl-vscode-sidebar 实施计划
 
-- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）、v0.2.1（中文界面本地化）、v0.2.2（修复更多会话 QuickPick 未批准 API）、v0.2.3（新窗口自动打开 WSL 与 OpenCode 终端）与 v0.3.0（Windows/WSL 上下双树、项目/会话置顶与最近 6）已实现（AC-12、AC-35、AC-41、AC-53 待验收；v0.2.1 中文界面已验收；v0.2.2 真实界面验收已完成；v0.2.3 真实新窗口验收已完成；v0.4.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
+- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）、v0.2.1（中文界面本地化）、v0.2.2（修复更多会话 QuickPick 未批准 API）、v0.2.3（新窗口自动打开 WSL 与 OpenCode 终端）与 v0.3.0（Windows/WSL 上下双树、项目/会话置顶与最近 6）已实现（AC-12、AC-35 待验收；v0.2.1 中文界面已验收；v0.2.2 真实界面验收已完成；v0.2.3 真实新窗口验收已完成；v0.3.0 的 AC-41、AC-53 已通过真实 Windows VS Code computer use 自动化测试验收；v0.4.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
 - 日期：2026-12-28
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
@@ -373,6 +373,8 @@ opencode-wsl-vscode-sidebar/
 │   └── support/
 │       ├── builders.ts      session/project/snapshot/prefs 构造器
 │       └── fakes.ts         可控时钟/定时器、假 API/SSE/发现/终端端口
+├── tools/
+│   └── ui-remaining/        v0.3.0 computer use 隔离自动化测试（mock-opencode.mjs、run.mjs、win.sh、win.ps1、README.md）
 ├── dist/extension.js        构建产物（gitignore）
 └── release/                 VSIX 产物（gitignore）
 ```
@@ -547,8 +549,14 @@ opencode-wsl-vscode-sidebar/
 - computer use 自动化验收（2026-12-28，真实 Windows VS Code 1.143 + Remote-WSL，安装 `0.3.0` VSIX 后使用 PowerShell/user32 + 截图 + `state.vscdb` 核对）：
   - AC-41 相关：重载激活记录 `onStartupFinished`/`onView:opencodeProjects.projects`；Windows 在上、WSL 在下固定；旧 `opencodeProjects.prefs` 6 项 `expanded` 与 `showAll=false` 在重载、展开/折叠两区项目、分区折叠/恢复、Show all 切换与整窗重启后保持；`Show all` 后显示 55 个项目且旧展开项保持，再切回最近 6；全局 QuickPick 跨 Windows/WSL 两区且 Escape 无副作用；刷新与重试命令执行正常、无本扩展新增日志错误；项目行点击仍只展开/折叠。
   - AC-53 相关：悬停内联 `$(pin)` 置顶/`$(close)` 取消置顶项目与会话，右键菜单“取消置顶项目/取消置顶会话”可用；pins 以 `{ version: 1, projects, sessions }` 持久化，整窗重载保持；置顶项目不占每区最近 6 名额；13 条会话项目折叠/展开配额与 2 条置顶会话验证置顶不占 10 条配额、`… N more` 只计非置顶（隐藏数 3→2→1）；注入失效 pins 后真实界面在 WSL 分区后/footer 前显示逐项 `stalePin` 行且不自动清理，点击内联 `$(close)` 后全部清除并持久化空 pins；测试结束恢复原始 prefs/showAll/pins。
-  - 未直接观测：空区占位行（真实两区均有项目，自动化测试覆盖）、点击会话主行为（本次未创建真实会话终端）、离线/降级不清理（未停止用户 OpenCode 服务，自动化测试覆盖）、失效行右键菜单（内联 `×` 已验）；因此 **AC-41、AC-53 继续保持 `[ ]`**，不伪造通过；证据截图位于 `C:\Users\admin\AppData\Local\Temp\opencode-030-*.png`。
-- 待验：AC-41（空区占位与点击会话主行为等剩余子场景）、AC-53（离线/降级不清理等剩余子场景）与旧 AC-12/AC-35 保持手工未勾选；不实现终端检测与自动恢复（留待 v0.4.0/v0.5.0）。
+  - 未直接观测：空区占位行（真实两区均有项目，自动化测试覆盖）、点击会话主行为（本次未创建真实会话终端）、离线/降级不清理（未停止用户 OpenCode 服务，自动化测试覆盖）、失效行右键菜单（内联 `×` 已验）；因此本次真实 profile 验收后 **AC-41、AC-53 继续保持 `[ ]`**；上述 4 项随后由下一条隔离 harness 自动化测试补齐并勾选。证据截图位于 `C:\Users\admin\AppData\Local\Temp\opencode-030-*.png`。
+- computer use 剩余 4 项隔离自动化测试（2026-12-28，`tools/ui-remaining/`，轻量 swarm A/B：A `9b9c772` 保留为落选基线；B `f510ddb`、`c932105`、`b939ead`、`6af5a2d`、`632a9cb` 合并为 `a6525fd`）：
+  - 隔离 VS Code profile/extensions（Windows Temp）+ mock OpenCode HTTP/SSE 服务（`127.0.0.1:49831`）+ CDP 断言，不触碰真实窗口与真实 OpenCode 服务；运行命令 `export PATH="$HOME/.local/bin:$PATH" && node tools/ui-remaining/run.mjs`，主工作区实测输出 `PASS 4/4`，证据截图位于 `/tmp/opencode/ui-remaining/evidence/`。
+  - 测试 1 空区占位：fixture 仅 WSL 项目时真实隔离 VS Code 显示 `No Windows projects`/`没有 Windows 项目` 与 `ui-fixture`，无 WSL 占位（`01-empty-section.png`）。
+  - 测试 2 离线/降级不清理：注入 stale pins 后 live 显示两条失效行且 DB 保留；停 mock 服务进入 `Offline — showing last loaded sessions · Retry` 后失效行隐藏且 DB pins 保留；重启 mock 并点击离线行重试后恢复失效行（`02-stale-live.png`、`03-offline-hidden.png`、`04-recovered.png`）。
+  - 测试 3 stale 行右键菜单：CDP 右键 stale 项目行后原生菜单 `{DOWN}{ENTER}` 选择“移除失效置顶/Remove Stale Pin”，DB pins 清空为 `projects:[]`、`sessions:[]` 且失效行消失（`05-stale-removed.png`）。
+  - 测试 4 点击会话启动终端：点击 `UI fixture session` 行创建集成终端，stub 收到 `--session ses_uiremain0000000000000001`，隔离 `workspaceStorage` 写入 `lastSessionID`（`06-session-terminal.png`）。
+  - 结论：AC-41、AC-53 已获得真实 Windows VS Code 界面自动化验收证据并勾选，`dual-tree-sidebar` 与 `pinning-and-recent-projects` 规格状态更新为 `done`；旧 AC-12、AC-35 仍保持手工未勾选；不实现终端检测与自动恢复（留待 v0.4.0/v0.5.0）。
 
 ## 13. v0.2.0 实施与验证记录
 

@@ -1,7 +1,7 @@
 ---
 id: dual-tree-sidebar
 title: Windows/WSL 上下双树侧栏
-status: active
+status: done
 created: 2026-12-28
 updated: 2026-12-28
 owner: lobmag
@@ -47,7 +47,7 @@ owner: lobmag
 - [x] **AC-38**：Given `loading`/`discovering`/`recovering` 无快照，When 构建视图，Then 保持 `TreeView.message`（`Loading sessions…`/`Starting OpenCode service…`）且 `rows=[]`；首次 `error` 无快照时仅渲染可点击 `status:error` 重试行；存在快照（`live`/`degraded`/error-with-stale，包含空快照）时根始终输出两个分区行且顺序固定；某分区无合格项目时该分区显示占位行 `No Windows projects` 或 `No WSL projects`，不把项目移动到另一分区，空快照时两区均显示占位。
 - [x] **AC-39**：Given 两区合计 N 个合格项目，When 查看全局入口，Then `opencodeProjects.openSessionPicker` 跨两区列出全部合格会话，`opencodeProjects.refresh`/`retry` 共享同一刷新/恢复；全局 footer 位于两区之后，当且仅当 `totalProjects > limits.projects`（默认 6）时显示，label 为 `Show all N projects` 或 `Show recent 6`，N 为两区合格项目总数，`hiddenProjects` 为两区隐藏之和；切换后按 AC-44 重算两区可见项目；测试覆盖 6 项目无 footer、5+5（总 10）有 footer、7+7 有 footer 并切回恢复。
 - [x] **AC-40**：Given 升级前 `globalState` 已保存旧 `opencodeProjects.prefs = { expanded: [E], showAll: true }` 且无 pins key，When 加载新版本并渲染，Then 视图 ID `opencodeProjects.projects`、既有 6 命令 ID（`openSession`、`openSessionPicker`、`openMoreSessions`、`refresh`、`retry`、`toggleShowAll`）与两设置项（`opencodeProjects.distro`、`opencodeProjects.opencodePath`）均保持；`E` 中仍存在的 canonical 项目在所属分区保持展开，`showAll` 保持 true，旧 `parsePrefs` 返回值与原 `prefs.test.ts` 期望不变，无 pins 时按空置顶读取且不报错。
-- [ ] **AC-41**（手工验收）：Given 真实 Windows VS Code 安装新 VSIX 并包含旧展开状态，When 打开侧栏、展开/折叠两区项目、重载窗口、切换 Show all、执行 Open Session/Refresh/Retry，Then Windows 在上/WSL 在下固定、空区占位可见、旧展开与 Show all 保持、两区共享刷新无重复 SSE、点击项目/会话主行为不变。
+- [x] **AC-41**（手工验收）：Given 真实 Windows VS Code 安装新 VSIX 并包含旧展开状态，When 打开侧栏、展开/折叠两区项目、重载窗口、切换 Show all、执行 Open Session/Refresh/Retry，Then Windows 在上/WSL 在下固定、空区占位可见、旧展开与 Show all 保持、两区共享刷新无重复 SSE、点击项目/会话主行为不变。
 
 ## 边界与错误
 
@@ -75,7 +75,7 @@ owner: lobmag
 
 ## 开放问题
 
-- AC-41 需要在真实 Windows VS Code 中安装新 VSIX 并验证旧展开状态与两区共享刷新；验收前 AC-41 保持 `[ ]`，本规格状态保持 `active`。
+- AC-41 已通过真实 Windows VS Code 界面操作与隔离 mock 服务的 computer use 自动化测试验证（见实现与验证记录及 `tools/ui-remaining/`）；空区占位、点击会话主行为由隔离 harness 在真实 VS Code 中覆盖，本规格状态更新为 `done`。
 - 分类为 invalid 的 canonical 项目不进入任何分区；真实 OpenCode 服务中 canonical 通常为绝对路径，若出现非法路径，其项目会被安全隐藏并可在 v0.2.0 路径分类规则中追踪。
 
 ## 实现与验证记录
@@ -93,6 +93,7 @@ owner: lobmag
 
 ## 变更记录
 
+- 2026-12-28 补充 computer use 自动化测试 harness（`tools/ui-remaining/`，隔离 VS Code profile + mock OpenCode 服务 + CDP 断言，commit `f510ddb`、`c932105`、`6af5a2d`、`632a9cb`，合并 `a6525fd`）：真实隔离 VS Code 中验证空区占位 `No Windows projects`/`没有 Windows 项目`（fixture 仅 WSL 项目）、离线/降级隐藏 stale 行且 DB pins 保留、恢复后 stale 行重现；点击 `UI fixture session` 行创建集成终端，stub 收到 `--session ses_uiremain0000000000000001` 且隔离 `workspaceStorage` 写入 `lastSessionID`。主工作区 `node tools/ui-remaining/run.mjs` 输出 `PASS 4/4`，evidence 位于 `/tmp/opencode/ui-remaining/evidence/`；AC-41 勾选，规格状态更新为 `done`。
 - 2026-12-28 初始版本，冻结 AC-36 至 AC-41（status=draft，commit `8e60e9a`）
 - 2026-12-28 实现双区模型、presenter section/占位/footer、tree/commands/pickers/extension 接线与 0.3.0 清单；`npm run check` 249/249、`check.py` 0/0、bundle 与 VSIX 通过；status 改为 `active`，AC-36 至 AC-40 勾选，AC-41 保持手工待验
 - 2026-12-28 P3 收敛补丁：补 `pin-commands`/`pins-store` 行为与存储测试、section 标签本地化与 manifest 静态断言；263 个测试、check.py 0/0、bundle 166.8kb 与 VSIX 12 条目 57.25 KB 通过，AC-41 保持手工待验

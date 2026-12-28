@@ -1,7 +1,7 @@
 ---
 id: pinning-and-recent-projects
 title: 项目/会话置顶与最近 6 个项目
-status: active
+status: done
 created: 2026-12-28
 updated: 2026-12-28
 owner: lobmag
@@ -54,7 +54,7 @@ owner: lobmag
 - [x] **AC-49**：Given `opencodeProjects.pins` 含当前快照不存在的项目 key 或会话 ID，When 构建视图与刷新，Then 失效对象不作为项目/会话行出现在任一项目分区、不占最近 6 或会话配额或 footer 隐藏计数；在 `status === "live"` 且 `snapshot.truncated === false` 时为每个失效项输出独立清理行 `stalePin:project:&lt;key&gt;` 或 `stalePin:session:&lt;id&gt;`，每行提供 `×` 命令 `opencodeProjects.removePinnedItem` 删除对应单项，可另提供全部清理入口；在 `loading`/`discovering`/`recovering`/`degraded`/`error` 或 `snapshot.truncated === true` 时保留存储仅安全隐藏且不输出清理行；不得在每次 render/live 自动静默 prune；仅用户点击 `×` 或任何置顶/取消置顶写入时按最新 live 非截断快照 `pruneStalePins` 并持久化；刷新后稳定不崩溃。
 - [x] **AC-50**：Given 同一 canonical 对应多个 projectID、旧版无 pins key 的偏好、缺失/损坏/非数组/重复/空串/含控制字符的 pins 数据，When 解析/序列化/匹配，Then 项目置顶按 canonical 匹配、会话按会话 ID；`parsePins` 返回去重且过滤非法项的 `{ projects, sessions }` 不抛错，`serializePins` 输出 `{ version: 1, projects, sessions }`；`projects` 超过 1000 条或 `sessions` 超过 20000 条时保留前 1000/20000 条有效去重项；旧 `opencodeProjects.prefs` 读取不变，`pins` 缺失为空；不读写 TUI 插件偏好。
 - [x] **AC-51**：Given `lastSessionID` 指向当前项目 C（用户未置顶 C），When 构建视图并在刷新、定时重绘、置顶/取消置顶或会话置顶后重建，Then C 仍标记 current 并按 AC-43/AC-44 显示与自动展开；用户手动折叠 C 后后续刷新/重绘不自动重新展开，直到 current 变化；会话置顶不改变 current/transient 语义。
-- [ ] **AC-53**（手工验收）：Given 真实 Windows VS Code，When 置顶/取消置顶项目与会话、跨 Reload/重开窗口验证持久化、每区最近 6/置顶不占额、会话置顶不占 3/10 与 `… N more`、归档/删除会话或移除项目后失效隐藏与逐项 `×` 删除、离线/降级不清理、旧偏好升级后展开状态保持，Then 排序/标记/配额/清理/持久化符合 AC-42..AC-51，置顶与 `×` 不触发展开或会话终端，UI 菜单 hover/右键均可见可用。
+- [x] **AC-53**（手工验收）：Given 真实 Windows VS Code，When 置顶/取消置顶项目与会话、跨 Reload/重开窗口验证持久化、每区最近 6/置顶不占额、会话置顶不占 3/10 与 `… N more`、归档/删除会话或移除项目后失效隐藏与逐项 `×` 删除、离线/降级不清理、旧偏好升级后展开状态保持，Then 排序/标记/配额/清理/持久化符合 AC-42..AC-51，置顶与 `×` 不触发展开或会话终端，UI 菜单 hover/右键均可见可用。
 
 ## 边界与错误
 
@@ -90,7 +90,7 @@ owner: lobmag
 
 ## 开放问题
 
-- AC-53 需要在真实 Windows VS Code 中手工验收 Reload/新窗口持久化、完整菜单与逐项清理体验；验收前 AC-53 保持 `[ ]`，本规格状态保持 `active`。
+- AC-53 已通过真实 Windows VS Code 界面操作与隔离 mock 服务的 computer use 自动化测试验证（见实现与验证记录及 `tools/ui-remaining/`）；离线/降级不清理与 stale 行右键菜单由隔离 harness 在真实 VS Code 中覆盖，本规格状态更新为 `done`。
 - 逐项 `×` 在 `live` 且未截断快照下按 AC-49 同时执行 `pruneStalePins`，因此一次点击会清理所有当前快照下的失效项；非 `live` 或截断快照不显示清理行，仅保留存储。
 - 可选的全部清理入口 `opencodeProjects.clearStalePins` 未实现；用户可通过逐项 `×` 删除失效项。
 
@@ -114,6 +114,7 @@ owner: lobmag
 
 ## 变更记录
 
+- 2026-12-28 补充 computer use 自动化测试 harness（`tools/ui-remaining/`，隔离 VS Code profile + mock OpenCode 服务 + CDP 断言，commit `f510ddb`、`c932105`、`6af5a2d`、`632a9cb`，合并 `a6525fd`）：真实隔离 VS Code 中验证注入 stale pins 后 live 显示两条失效行且 DB 不自动清理；停止 mock 服务进入 offline/degraded 时失效行隐藏且 DB pins 保留；重启 mock 服务并点击离线行重试后失效行恢复；右键 stale 项目行后原生菜单 `{DOWN}{ENTER}` 选择“移除失效置顶/Remove Stale Pin”，DB pins 清空且失效行消失。主工作区 `node tools/ui-remaining/run.mjs` 输出 `PASS 4/4`，evidence 位于 `/tmp/opencode/ui-remaining/evidence/`；AC-53 勾选，规格状态更新为 `done`。
 - 2026-12-28 初始版本，冻结 AC-42 至 AC-51 与 AC-53（status=draft，commit `8e60e9a`）
 - 2026-12-28 实现 pins 核心、模型排序/配额、presenter 置顶/失效行/QuickPick、tree/commands/pickers/extension/l10n/清单接线与 0.3.0 版本；`npm run check` 249/249、`check.py` 0/0、bundle 与 VSIX 通过；status 改为 `active`，AC-42 至 AC-51 勾选，AC-53 保持手工待验
 - 2026-12-28 P3 收敛补丁：抽出 `pin-commands.ts` 纯逻辑与行为测试（`285d4d3`）、抽取容错 `pins-store.ts` 与 fake Memento 测试（`9ae2b6e`）、补 section 本地化与边界断言（`418abc9`）；修正 AC-49 实体格式与 AC-47 折叠约定；263 个测试、check.py 0/0、bundle 166.8kb 与 VSIX 12 条目 57.25 KB 通过，AC-53 保持手工待验
