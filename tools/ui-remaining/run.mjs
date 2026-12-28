@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * tools/ui-remaining runner — 阶段 2：测试 1「空区占位行」+ 测试 2「离线/降级不清理」。
+ * tools/ui-remaining runner — 阶段 3：测试 1「空区占位行」+ 测试 2「离线/降级不清理」+ 测试 3「stale 行右键菜单」。
  *
- * Flow (stage 1 + stage 2):
+ * Flow (stage 1 + stage 2 + stage 3):
  *   isolated VS Code profile/extensions in Windows Temp
  *   + mock OpenCode service on 127.0.0.1:49831
  *   + install release/opencode-wsl-vscode-sidebar.vsix via Windows code.cmd
@@ -16,11 +16,14 @@
  *             clearing DB pins (03-offline-hidden.png), restart mock, trigger
  *             Retry via UI and assert recovery keeps stale rows/DB pins
  *             (04-recovered.png)
+ *   + test 3: in the same recovered window, right-click the stale project
+ *             row via CDP, select the unique "Remove Stale Pin" menu item
+ *             with {ENTER} (fallback {DOWN}{ENTER}), assert DB pins become
+ *             empty and stale rows disappear; save 05-stale-removed.png
  *   + finally close only the isolated window, stop mock, kill stub
  *
- * Tests 3 (stale right-click menu) and 4 (session click -> terminal) are not
- * implemented in this stage. P1 does not run the GUI; the aggregator runs
- * this script serially.
+ * Test 4 (session click -> terminal) is not implemented in this stage.
+ * P1 does not run the GUI; the aggregator runs this script serially.
  * Node 24+ is required (global fetch/WebSocket + node:sqlite).
  */
 import fs from "node:fs"
@@ -99,6 +102,7 @@ let cdp = null
 const results = []
 let activeTestName = "test1 空区占位行"
 let activeTestSlug = "test1"
+let lastRightClick = null
 
 function log(message) {
   console.log(`[ui-remaining] ${message}`)
@@ -349,6 +353,26 @@ function hasAnyStaleLabelText(text) {
   return STALE_PROJECT_LABEL_RE.test(text) || STALE_SESSION_LABEL_RE.test(text)
 }
 
+function isPinsEmpty(pins) {
+  return Boolean(
+    pins &&
+      pins.version === 1 &&
+      Array.isArray(pins.projects) &&
+      pins.projects.length === 0 &&
+      Array.isArray(pins.sessions) &&
+      pins.sessions.length === 0,
+  )
+}
+
+function readPinsSnapshot() {
+  const state = readExtensionMemento(GLOBAL_STATE_DB)
+  return { state, pins: state[PINS_STORAGE_KEY] }
+}
+
+function isStaleProjectRowText(text) {
+  return text.includes(STALE_PROJECT_KEY) || STALE_PROJECT_LABEL_RE.test(text)
+}
+
 async function prepare() {
   if (!WIN_TEMP_WSL_NORM) {
     throw new Error(`Could not map Windows temp path to WSL: ${WIN_TEMP_WIN}`)
@@ -364,8 +388,11 @@ async function prepare() {
     "02-stale-live.png",
     "03-offline-hidden.png",
     "04-recovered.png",
+    "05-stale-removed.png",
     "failure-test1.png",
     "failure-test2.png",
+    "failure-test3.png",
+    "failure-test3-screen.png",
   ]) {
     fs.rmSync(path.join(EVIDENCE_DIR, name), { force: true })
   }
@@ -763,6 +790,24 @@ async function captureScreenshot(targetCdp, filename) {
   const outputPath = path.join(EVIDENCE_DIR, filename)
   fs.writeFileSync(outputPath, Buffer.from(response.data, "base64"))
   return outputPath
+}
+
+async function captureFullScreenEvidence(filename) {
+  if (!fs.existsSync(WIN_PS1_WSL)) return null
+  const winPath = path.win32.join(TOOLS_WIN_DIR, filename)
+  const res = runWin("screenshot", ["-Out", winPath], { timeoutMs: 20000 })
+  const combined = `${res.stdout}\n${res.stderr}`.trim()
+  if (res.status !== 0) {
+    throw new Error(`win.ps1 screenshot exited ${res.status}: ${combined.slice(-800)}`)
+  }
+  const source = path.posix.join(TOOLS_WIN_WSL, filename)
+  if (!fs.existsSync(source)) {
+    throw new Error(`full-screen screenshot was not written at ${source}`)
+  }
+  const dest = path.join(EVIDENCE_DIR, filename)
+  fs.copyFileSync(source, dest)
+  fs.rmSync(source, { force: true })
+  return dest
 }
 
 async function hasOpenCodeTree(targetCdp) {
@@ -1168,6 +1213,170 @@ async function runTest2() {
   log(`PASS ${activeTestName}`)
 }
 
+async function getTest3ClearedState() {
+  const text = await cdp.getBodyText()
+  if (hasAnyStaleLabelText(text)) return false
+  if (text.includes(STALE_PROJECT_KEY) || text.includes(STALE_SESSION_ID)) return false
+  const { state, pins } = readPinsSnapshot()
+  if (!isPinsEmpty(pins)) return false
+  return { state, pins, text }
+}
+
+async function openStaleProjectContextMenu() {
+  const before = await cdp.getRows()
+  const initial = before.find((row) => isStaleProjectRowText(row.text))
+  if (!initial) {
+    throw new Error(
+      `Stale project row not found in .monaco-list-row; rows=${JSON.stringify(before.slice(0, 20))}`,
+    )
+  }
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: initial.x,
+    y: initial.y,
+    button: "none",
+    buttons: 0,
+  })
+  await sleep(150)
+  // Re-read coordinates after hover in case Monaco re-laid out the row.
+  const after = await cdp.getRows()
+  const fresh = after.find((row) => isStaleProjectRowText(row.text)) || initial
+  lastRightClick = {
+    x: Math.round(fresh.x),
+    y: Math.round(fresh.y),
+    rowText: fresh.text.slice(0, 200),
+    at: new Date().toISOString(),
+  }
+  log(
+    `[test3] right-click stale project row at (${lastRightClick.x}, ${lastRightClick.y}): ${lastRightClick.rowText}`,
+  )
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: fresh.x,
+    y: fresh.y,
+    button: "right",
+    buttons: 2,
+    clickCount: 1,
+  })
+  await sleep(60)
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: fresh.x,
+    y: fresh.y,
+    button: "right",
+    buttons: 0,
+    clickCount: 1,
+  })
+  // Allow the native Electron context menu to appear.
+  await sleep(650)
+  return lastRightClick
+}
+
+async function activateIsolatedWindowForMenu() {
+  const res = runWin(
+    "activate",
+    ["-Title", TITLE_SUBSTR, "-TimeoutMs", "10000"],
+    { timeoutMs: 15000 },
+  )
+  assertWin("activate", res, { allowed: [/ACTIVATED/] })
+}
+
+async function waitTest3Cleared(label, timeoutMs = 8000) {
+  return waitFor(
+    label,
+    timeoutMs,
+    async () => {
+      const result = await getTest3ClearedState()
+      return result || false
+    },
+    300,
+  )
+}
+
+async function selectStaleMenuAndWait(methodText, label) {
+  log(`[test3] sending SendKeys ${methodText}`)
+  await winKeys(methodText)
+  try {
+    await waitTest3Cleared(label, 6000)
+    return true
+  } catch (error) {
+    log(`[test3] ${methodText} did not clear stale pins: ${error.message}`)
+    return false
+  }
+}
+
+async function removeStaleViaContextMenu() {
+  await openStaleProjectContextMenu()
+  await activateIsolatedWindowForMenu()
+  if (await selectStaleMenuAndWait("{ENTER}", "test 3 pins cleared after {ENTER}")) {
+    return "{ENTER}"
+  }
+
+  // If ENTER had no effect the native menu may still be open; try Down+Enter.
+  if (
+    await selectStaleMenuAndWait(
+      "{DOWN}{ENTER}",
+      "test 3 pins cleared after same-menu {DOWN}{ENTER}",
+    )
+  ) {
+    return "{DOWN}{ENTER} (same menu)"
+  }
+
+  // Re-open the context menu and select with Down+Enter from a fresh menu.
+  try {
+    await winKeys("{ESC}")
+  } catch {
+    // ignore
+  }
+  await sleep(300)
+  await openStaleProjectContextMenu()
+  await activateIsolatedWindowForMenu()
+  if (
+    await selectStaleMenuAndWait(
+      "{DOWN}{ENTER}",
+      "test 3 pins cleared after fresh-menu {DOWN}{ENTER}",
+    )
+  ) {
+    return "{DOWN}{ENTER} (fresh menu)"
+  }
+  try {
+    await winKeys("{ESC}")
+  } catch {
+    // ignore
+  }
+  throw new Error("Stale context-menu selection failed with {ENTER} and {DOWN}{ENTER} fallbacks")
+}
+
+async function runTest3() {
+  activeTestName = "test3 stale 行右键菜单"
+  activeTestSlug = "test3"
+  lastRightClick = null
+  log("--- test3: stale 行右键菜单 ---")
+
+  // Test 2 just recovered the same live window; verify both stale rows before right-click.
+  await waitFor(
+    "test 3 live stale rows before context menu",
+    10000,
+    async () => {
+      const text = await cdp.getBodyText()
+      return hasStaleRowsText(text) ? text : false
+    },
+    300,
+  )
+
+  const method = await removeStaleViaContextMenu()
+  log(`[test3] context menu selection method: ${method}`)
+
+  await waitTest3Cleared("test 3 stale pins cleared and stale rows hidden", 10000)
+  const removedShot = await captureScreenshot(cdp, "05-stale-removed.png")
+  results.push({
+    name: activeTestName,
+    status: "PASS",
+    detail: `右键菜单选择 ${method} 后 pins 清空、stale 两行消失；screenshot=05-stale-removed.png`,
+  })
+  log(`PASS ${activeTestName}: screenshot=${removedShot} method=${method}`)
+}
+
 async function runSuite() {
   if (!fs.existsSync(VSIX_SOURCE)) {
     throw new Error(
@@ -1212,6 +1421,7 @@ async function runSuite() {
 
   await runTest1()
   await runTest2()
+  await runTest3()
 }
 
 async function captureFailureDiagnostics() {
@@ -1224,6 +1434,16 @@ async function captureFailureDiagnostics() {
     console.error(JSON.stringify(state, null, 2))
   } catch (error) {
     console.error(`globalState read failed: ${error.message}`)
+  }
+  if (activeTestSlug === "test3") {
+    console.error("--- test3 right-click coords ---")
+    console.error(JSON.stringify(lastRightClick))
+    try {
+      const screenShot = await captureFullScreenEvidence("failure-test3-screen.png")
+      console.error(`failure full-screen screenshot: ${screenShot}`)
+    } catch (error) {
+      console.error(`failure full-screen screenshot unavailable: ${error.message}`)
+    }
   }
   if (!cdp) return
   try {
@@ -1281,7 +1501,7 @@ async function cleanup() {
 }
 
 function printSummary() {
-  console.log("=== PASS/FAIL summary (阶段 2：测试 1 空区占位行 + 测试 2 离线/降级不清理) ===")
+  console.log("=== PASS/FAIL summary (阶段 3：测试 1 空区占位行 + 测试 2 离线/降级不清理 + 测试 3 stale 行右键菜单) ===")
   if (results.length === 0) {
     console.log("SKIP no test executed")
   }
@@ -1289,8 +1509,8 @@ function printSummary() {
     console.log(`${result.status} ${result.name}: ${result.detail}`)
   }
   const passed = results.filter((result) => result.status === "PASS").length
-  const allPass = results.length === 2 && passed === 2
-  console.log(`RESULT: ${allPass ? "PASS (2/2)" : "FAIL"}`)
+  const allPass = results.length === 3 && passed === 3
+  console.log(`RESULT: ${allPass ? "PASS (3/3)" : "FAIL"}`)
   console.log(`EVIDENCE: ${EVIDENCE_DIR}`)
 }
 
