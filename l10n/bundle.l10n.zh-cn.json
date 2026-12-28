@@ -53,6 +53,8 @@
   "Starting OpenCode service…": "正在启动 OpenCode 服务…",
   "No Windows projects": "没有 Windows 项目",
   "No WSL projects": "没有 WSL 项目",
+  "Windows": "Windows",
+  "WSL": "WSL",
   "Windows projects": "Windows 项目",
   "WSL projects": "WSL 项目",
   "Stale pinned project": "失效的置顶项目",

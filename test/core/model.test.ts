@@ -696,3 +696,40 @@ test("pinned sessions sort first, do not consume 3/10 quotas, and hidden counts 
   )
   assert.equal(current.groups[0].current, true)
 })
+
+// @spec:pinning-and-recent-projects @ac:AC-43 @ac:AC-46 @ac:AC-50
+test("buildSidebarModel defensively ignores malformed pins input", () => {
+  const sessions = [
+    session("ses_a", "p1", "/home/a", NOW),
+    session("ses_b", "p1", "/home/a", NOW - 1_000),
+  ]
+  const projects = [project("p1", "/home/a", "A")]
+  const cases = [
+    {
+      pins: { projects: "not-an-array", sessions: "not-an-array" },
+      pinnedProject: false,
+      pinnedSession: false,
+    },
+    {
+      pins: { projects: [42, null, "", "/home/a"], sessions: [null, "ses_a"] },
+      pinnedProject: true,
+      pinnedSession: true,
+    },
+  ]
+  for (const entry of cases) {
+    const model = buildSidebarModel({
+      sessions,
+      projects,
+      runningIDs: new Set(),
+      prefs: { expanded: ["/home/a"], showAll: false },
+      now: NOW,
+      pins: entry.pins as unknown as { projects: string[]; sessions: string[] },
+    })
+    assert.equal(model.groups.length, 1)
+    assert.equal(model.groups[0].pinned, entry.pinnedProject)
+    assert.equal(model.groups[0].sessions[0].id, "ses_a")
+    assert.equal(model.groups[0].sessions[0].pinned, entry.pinnedSession)
+    assert.equal(model.groups[0].sessions[1].id, "ses_b")
+    assert.equal(model.groups[0].sessions[1].pinned, false)
+  }
+})

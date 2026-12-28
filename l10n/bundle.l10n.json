@@ -53,6 +53,8 @@
   "Starting OpenCode service…": "Starting OpenCode service…",
   "No Windows projects": "No Windows projects",
   "No WSL projects": "No WSL projects",
+  "Windows": "Windows",
+  "WSL": "WSL",
   "Windows projects": "Windows projects",
   "WSL projects": "WSL projects",
   "Stale pinned project": "Stale pinned project",

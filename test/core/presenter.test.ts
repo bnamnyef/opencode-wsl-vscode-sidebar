@@ -756,7 +756,13 @@ test("running flags are only shown in live state; degraded/error snapshots stay 
   assert.equal(liveSession.icon, "sessionRunning")
   assert.match(liveSession.tooltip, /Status: Running/)
 
-  for (const status of ["degraded", "error", "loading", "discovering"] as const) {
+  for (const status of [
+    "degraded",
+    "error",
+    "loading",
+    "discovering",
+    "recovering",
+  ] as const) {
     const view = buildTreeView(
       treeInput({ snapshot, status, errorMessage: "offline" }),
     )
@@ -1456,4 +1462,63 @@ test("legacy prefs expanded/showAll work across both sections with missing pins"
   assert.equal(ofKind(projects[0].children, "session").length, 1)
   assert.equal(ofKind(projects[1].children, "session").length, 1)
   assert.equal(ofKind(view.rows, "stalePin").length, 0)
+})
+
+// @spec:pinning-and-recent-projects @ac:AC-47
+test("collapsed projects keep model quota 2 pinned + 3 unpinned and hidden 9 while native tree children stay empty", () => {
+  const sessions = [
+    makeSession("ses_pin_old", "p1", "/a", NOW - 30_000),
+    makeSession("ses_pin_new", "p1", "/a", NOW - 20_000),
+    ...Array.from({ length: 12 }, (_, index) =>
+      makeSession(`ses_n${index}`, "p1", "/a", NOW - index * 1_000),
+    ),
+  ]
+  const snapshot = makeSnapshot({
+    projects: [makeProject("p1", "/a", "Alpha")],
+    sessions,
+  })
+  const pins = { projects: [], sessions: ["ses_pin_old", "ses_pin_new"] }
+
+  const collapsed = buildTreeView(
+    treeInput({
+      snapshot,
+      prefs: { expanded: [], showAll: false },
+      pins,
+      transient: { targetKey: "/a", collapsedKey: "/a" },
+    }),
+  )
+  const collapsedProject = projectRowsOf(collapsed)[0]
+  assert.equal(collapsedProject.expanded, false)
+  // Existing native-tree contract: collapsed project rows have no child nodes.
+  assert.deepEqual(collapsedProject.children, [])
+  // AC-47 folded quota and hidden count are carried by the model/more contract.
+  const foldedGroup = collapsed.model?.groups[0]
+  assert.ok(foldedGroup)
+  assert.equal(foldedGroup.sessions.length, 5)
+  assert.deepEqual(
+    foldedGroup.sessions.map((session) => [session.id, session.pinned]),
+    [
+      ["ses_pin_new", true],
+      ["ses_pin_old", true],
+      ["ses_n0", false],
+      ["ses_n1", false],
+      ["ses_n2", false],
+    ],
+  )
+  assert.equal(foldedGroup.hidden, 9)
+
+  const expanded = buildTreeView(
+    treeInput({
+      snapshot,
+      prefs: { expanded: ["/a"], showAll: false },
+      pins,
+    }),
+  )
+  const expandedProject = projectRowsOf(expanded)[0]
+  assert.equal(expandedProject.expanded, true)
+  assert.equal(ofKind(expandedProject.children, "session").length, 12)
+  const more = ofKind(expandedProject.children, "more")
+  assert.equal(more.length, 1)
+  assert.equal(more[0].label, "… 2 more")
+  assert.equal(more[0].hidden, 2)
 })

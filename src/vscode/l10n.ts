@@ -91,6 +91,8 @@ export function localizeTreeLabel(label: string): string {
     label === "Session list truncated" ||
     label === "No Windows projects" ||
     label === "No WSL projects" ||
+    label === "Windows" ||
+    label === "WSL" ||
     label === "Stale pinned project" ||
     label === "Stale pinned session"
   ) {

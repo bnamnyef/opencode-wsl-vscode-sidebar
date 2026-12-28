@@ -208,6 +208,12 @@ test("localization resources provide complete English and Chinese manifest and r
     assert.equal(typeof l10nZh[key], "string", key)
     assert.notEqual(l10nZh[key], l10nEn[key], `expected Chinese translation for ${key}`)
   }
+  for (const key of ["Windows", "WSL"]) {
+    assert.equal(typeof l10nEn[key], "string", key)
+    assert.equal(typeof l10nZh[key], "string", key)
+  }
+  assert.match(readSource("src/vscode/l10n.ts"), /label === "Windows"/)
+  assert.match(readSource("src/vscode/l10n.ts"), /label === "WSL"/)
   assert.equal(existsSync(join(root, "src/vscode/l10n.ts")), true)
   assert.match(readSource("src/vscode/l10n.ts"), /vscode\.l10n/)
   assert.match(readSource("src/vscode/l10n.ts"), /localizeDescription/)
