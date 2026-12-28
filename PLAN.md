@@ -1,7 +1,7 @@
 # opencode-wsl-vscode-sidebar 实施计划
 
-- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）、v0.2.1（中文界面本地化）与 v0.2.2（修复更多会话 QuickPick 未批准 API）与 v0.2.3（新窗口自动打开 WSL 与 OpenCode 终端）已实现（AC-12、AC-35 待验收；v0.2.1 中文界面已验收；v0.2.2 真实界面验收已完成；v0.2.3 真实新窗口验收已完成；v0.3.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
-- 日期：2026-12-27
+- 状态：v0.1.0、v0.2.0（路径分类与悬停快捷动作）、v0.2.1（中文界面本地化）、v0.2.2（修复更多会话 QuickPick 未批准 API）、v0.2.3（新窗口自动打开 WSL 与 OpenCode 终端）与 v0.3.0（Windows/WSL 上下双树、项目/会话置顶与最近 6）已实现（AC-12、AC-35、AC-41、AC-53 待验收；v0.2.1 中文界面已验收；v0.2.2 真实界面验收已完成；v0.2.3 真实新窗口验收已完成；v0.4.0–v0.5.0 尚未实现；原方案经 11 份独立方案 + 5 份交叉审阅收敛）
+- 日期：2026-12-28
 - 项目目录：`/home/lobmag/projects/opencode-wsl-vscode-sidebar`
 - 行为参考：OpenCode TUI 插件 `opencode-projects-sidebar`（本机历史参考，不随仓库分发）
 - 目标环境：Windows 侧 VS Code（本地 UI 扩展宿主）+ WSL 内的 OpenCode 2.6.7
@@ -519,6 +519,15 @@ opencode-wsl-vscode-sidebar/
 - 适配与激活：`src/vscode/directory-targets.ts` 实现新记录读写清除、`currentLocalFolders`、`resolveDistroForTerminal`、`resolveOpencodeForTerminal`、`createWslOpenCodeTerminal`（`wsl.exe` 为 `shellPath`、参数数组为 `shellArgs`、本地 cwd、`show()`）；`src/vscode/extension.ts` 激活时消费目录与终端 pending；`src/vscode/l10n.ts` 增加动态 blocked 模板本地化；`package.json` 版本 `0.2.3` 且 `activationEvents` 增加 `onStartupFinished`。
 - 测试：新增 `test/core/pending-terminal.test.ts` 与目录动作/清单/路径测试，先 Red 后 Green；221 个测试通过。
 - 验证：`check.py --git --language` 5 spec(s), 0 error / 0 warning；`npm run bundle` 生成 `dist/extension.js` 146.87 KB；`npm run package` 生成 VSIX（12 个条目，51.73 KB）；真实 Windows 安装 `0.2.3` 并 Reload Window 后，对 WSL 项目 `literature-reading` 与 Windows 项目 `WeChatArchive_v261114` 触发“在新窗口中连接目标”，新窗口分别打开远程/本地目录并通过 `onStartupFinished` 自动弹出 OpenCode 终端（无 `--session`），`pendingTerminalOpen` 清除、`lastSessionID` 不变、无本扩展新增错误。
+
+## 13.4 v0.3.0 实施与验证记录（Windows/WSL 上下双树 + 项目/会话置顶与最近 6）
+
+- 规格：新增 `docs/specs/dual-tree-sidebar.md`（AC-36 至 AC-41）与 `docs/specs/pinning-and-recent-projects.md`（AC-42 至 AC-51、AC-53）；重写旧规格 AC-2/AC-3、补充 AC-11、非目标、术语、边界、接口、可观测性与开放问题；初始 `draft`，实现与验证通过后转 `active`，AC-41/AC-53 保持手工未勾选。
+- 范围：单 TreeView `opencodeProjects.projects` 固定 `section:windows` → `section:wsl`，空区占位 `No Windows projects` / `No WSL projects`，全局 footer 仅当两区合格项目总数大于 6；新增 `src/core/pins.ts` 与独立 `opencodeProjects.pins`（`{ version: 1, projects, sessions }`），项目/会话置顶排序、每区最近 6（置顶与当前不占额）、会话 3/10 配额（置顶不占、hidden 只计非置顶截断）、QuickPick 策略、逐项失效行 `stalePin:*` 与 `×`、不自动静默 prune、写入时按最新 `live` 非截断快照 prune；旧 `opencodeProjects.prefs` 形状不变。
+- 适配与清单：`tree.ts` 支持 section/占位/stale 行、`getParent`、`createPinsStore(globalState)` 注入；`commands.ts` 新命令 `pinProject`/`unpinProject`/`pinSession`/`unpinSession`/`removePinnedItem` 参数安全提取与校验；`pickers.ts` 置顶排序与标记；`l10n`/NLS 中英文完整；`package.json`/`package-lock.json` 版本 `0.3.0` 与 `view/item/context` inline/右键菜单；保留视图 ID、既有 6 命令、2 设置、`capabilities`、`extensionKind` 与 `activationEvents`。
+- 测试：新增 `test/core/pins.test.ts`；更新 `model.test.ts`（当前不占 6、分区排序与配额矩阵）、`presenter.test.ts`（section 根结构/占位/footer 6/7/5+5/逐项 stale ×/contextValue/QuickPick）、`manifest.test.ts`（新命令/菜单/contextValue/版本/适配静态断言）；`prefs.test.ts` 旧断言不变。
+- 验证：`npm run check`（Node 24）、`check.py --git --language`、`npm run bundle`、`npm run package` 与 VSIX 条目检查记录见 `docs/specs/pinning-and-recent-projects.md` 实现与验证记录及本 run 报告。
+- 待验：AC-41（真实 Windows 双树渲染/旧展开/Show all/共享刷新）、AC-53（真实 Windows 置顶/清理/持久化）与旧 AC-12/AC-35 保持手工未勾选；不实现终端检测与自动恢复（留待 v0.4.0/v0.5.0）。
 
 ## 13. v0.2.0 实施与验证记录
 

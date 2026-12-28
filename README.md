@@ -6,10 +6,12 @@
 
 ## 特性
 
-- **原生树视图**：Activity Bar 中的 `Projects → 项目 → 会话`，不使用 webview。
+- **原生树视图**：Activity Bar 中的 `Projects → Windows 区 / WSL 区 → 项目 → 会话`，不使用 webview。
+- **Windows / WSL 上下双树**：上方 Windows 区只含 Windows 路径项目，下方 WSL 区只含 WSL 路径项目，顺序固定；某区没有合格项目时显示 `No Windows projects` / `No WSL projects` 占位；两区共享同一快照、刷新、展开偏好、`showAll`、置顶与状态行。
 - **点击即进会话**：每次点击都新建一个集成终端，通过 `wsl.exe` 执行 `opencode --session <id>`，不打开内容页、不修改会话；启动前预检会话 ID 是否仍存在，避免误建新会话。
-- **默认展示规则**：显示最近 6 个项目；项目折叠时最多 3 条会话，展开时最多 10 条；超出时出现 `… N more`（打开该项目全部会话的 QuickPick；QuickPick 项只使用 VS Code 稳定 API 字段，项目路径显示在 `detail` 行），视图标题栏提供全局 `Open Session...`。
-- **当前项目**：本窗口最后一次从侧栏启动的会话所在项目会置顶并自动展开；用户手动折叠后保持折叠，直到当前项目变化。
+- **默认展示规则**：每区显示全部用户置顶项目 + 当前项目 + 其余按更新时间最新的至多 6 个非置顶非当前项目（置顶与当前不占 6 名额）；项目折叠时显示全部置顶会话 + 至多 3 条非置顶会话，展开时显示全部置顶会话 + 至多 10 条非置顶会话；超出时出现 `… N more`（只统计被截断的非置顶会话；打开该项目全部会话的 QuickPick；QuickPick 项只使用 VS Code 稳定 API 字段，项目路径显示在 `detail` 行），视图标题栏提供全局 `Open Session...`。
+- **项目与会话置顶**：项目/会话行悬停与右键可置顶/取消置顶并显示 `Pinned` 标记，状态持久化到独立 `opencodeProjects.pins`；项目按 canonical 匹配，会话按 ID 匹配；置顶对象从快照消失时安全隐藏，`live` 且未截断快照下在树底部显示逐项失效行与 `×`（`Remove Stale Pin`）清理入口，不在每次刷新自动静默清理。
+- **当前项目**：本窗口最后一次从侧栏启动的会话所在项目标记为当前并自动展开；同时被置顶时排在置顶块首位，否则排在用户置顶项目之后、其余项目之前；用户手动折叠后保持折叠，直到当前项目变化。
 - **运行状态**：来自 `/api/session/active` 与事件流（SSE）的实时对账；服务离线时保留旧快照并显示可重试的离线状态。
 - **其他入口**：`Show all N projects` / `Show recent 6` 切换项目范围，`Refresh Sessions` 手动刷新，`Retry Connection` 重试连接。
 - **中文界面**：VS Code 显示语言为中文时，扩展名称/描述、视图名、命令标题、设置说明、通知、树标签与 QuickPick 占位文案显示中文；英文默认资源完整保留（命令 ID、视图 ID 与持久化不变）。
@@ -64,7 +66,7 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 ## 文档
 
 - [PLAN.md][plan]：设计决策、实施计划与验收标准。
-- [规格与验收标准][spec]：当前规格、AC 与验收记录；路径分类与悬停快捷动作见 [target-path-actions 规格][target-spec]；v0.2.2 QuickPick 修复见 [v022-more-sessions-fix 规格][more-sessions-spec]；v0.2.3 新窗口自动终端见 [v023-new-window-terminal 规格][new-window-terminal-spec]。
+- [规格与验收标准][spec]：当前规格、AC 与验收记录；路径分类与悬停快捷动作见 [target-path-actions 规格][target-spec]；上下双树见 [dual-tree-sidebar 规格][dual-tree-spec]；置顶与最近 6 见 [pinning-and-recent-projects 规格][pinning-spec]；v0.2.2 QuickPick 修复见 [v022-more-sessions-fix 规格][more-sessions-spec]；v0.2.3 新窗口自动终端见 [v023-new-window-terminal 规格][new-window-terminal-spec]。
 - [开发约定][doc-tdd]：doc-tdd 流程、测试命令与提交规范。
 
 ## 许可证
@@ -90,6 +92,8 @@ npm run package     # 测试 + 类型检查 + bundle + 生成 VSIX
 [plan]: PLAN.md
 [spec]: docs/specs/opencode-wsl-vscode-sidebar.md
 [target-spec]: docs/specs/target-path-actions.md
+[dual-tree-spec]: docs/specs/dual-tree-sidebar.md
+[pinning-spec]: docs/specs/pinning-and-recent-projects.md
 [more-sessions-spec]: docs/specs/v022-more-sessions-fix.md
 [new-window-terminal-spec]: docs/specs/v023-new-window-terminal.md
 [doc-tdd]: docs/doc-tdd.md
