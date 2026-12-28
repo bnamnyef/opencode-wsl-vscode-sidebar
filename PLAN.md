@@ -67,6 +67,16 @@ Windows VS Code 侧栏
 - 运行期检查工作区信任与虚拟工作区（`vscode-remote` 不判虚拟）；保留既有视图 ID、6 命令、2 设置与主点击行为。
 - 本版本不实现：双树（v0.3.0）、项目/会话置顶与最近 6（v0.3.0）、终端会话检测与高亮（v0.4.0）、启动失败自动恢复（v0.5.0）。
 
+### 2.4 v0.3.0 增量范围（上下双树 + 置顶与最近 6）
+
+- 单树视图 `opencodeProjects.projects` 固定根分区 `section:windows` → `section:wsl`，空区显示 `No Windows projects` / `No WSL projects`，全局状态行在前、逐项 stale 清理行与 footer 在后，两区共享同一快照/刷新/展开/`showAll`/pins/current/状态。
+- 独立持久化 `opencodeProjects.pins = { version: 1, projects, sessions }`（`src/core/pins.ts`）：项目按 canonical、会话按 ID 匹配；解析去重过滤非法项并防御上限 1000/20000；旧 `opencodeProjects.prefs` 形状与解析不变。
+- 项目排序：置顶当前 → 其余置顶（updated 倒序、同值 canonical 升序）→ 非置顶当前 → 其余（updated 倒序、同值 canonical 升序）；每区最近 6 仅统计非置顶非当前，置顶与当前不占额；会话置顶块在前、不占折叠 3/展开 10 配额，`hidden` 只计被截断非置顶会话；全局 QuickPick 不因置顶重排。
+- 失效置顶仅在 `live` 且非截断快照逐项输出 `stalePin:project:<key>`/`stalePin:session:<id>` 行与 `×`（`opencodeProjects.removePinnedItem`）；loading/discovering/recovering/degraded/error 或截断只安全隐藏；render/live 不自动静默 prune，仅用户 `×` 或置顶/取消置顶写入时 prune 并持久化。
+- 新命令 `pinProject`/`unpinProject`/`pinSession`/`unpinSession`/`removePinnedItem`：inline 与右键菜单、精确 contextValue、`commandPalette when:false`、取消置顶 `$(close)`；打开动作正则继续覆盖 pinned/unpinned；纯逻辑 `src/core/pin-commands.ts` 统一参数（TreeNode/row/字符串，严格 `row.kind` 校验与 stale kind+标识）、合格性、no-op 与 live 非截断 prune 决策，操作不触发展开、不调 `openSession`、不写 `lastSessionID`、不改 `showAll`。
+- 规格：新增 `docs/specs/dual-tree-sidebar.md`（AC-36..AC-41）、`docs/specs/pinning-and-recent-projects.md`（AC-42..AC-51、AC-53）；重写旧 spec AC-2/AC-3、补充 AC-11/非目标/边界/接口/可观测性/开放问题/验证记录/变更记录。
+- 本版本不实现：终端会话检测与高亮（v0.4.0）、启动失败自动恢复（v0.5.0）。
+
 ## 3. 已验证事实（OpenCode 2.6.7）
 
 这些事实来自本轮实测与文档核对，实现时以此为准：
@@ -331,14 +341,17 @@ opencode-wsl-vscode-sidebar/
 │   │   ├── launch.ts        纯启动规格 + 共享 openSession 用例（校验、去抖、预检、启动、记录）
 │   │   ├── paths.ts         v0.2.0：目标路径分类、虚拟工作区判定、~ 展开参数/输出、远程 URI
 │   │   ├── directory-actions.ts v0.2.0：目录动作决策端口、发行版解析、pending 记录纯函数
+│   │   ├── pins.ts          v0.3.0：独立 pins 解析/序列化/置顶切换/失效查找与清理（1000/20000 上限）
+│   │   ├── pin-commands.ts  v0.3.0：置顶/清理参数提取、合格性与 no-op/prune 写入决策纯逻辑
 │   │   └── coordinator.ts   唯一网络/连接/刷新定时器所有者：单飞、去抖、重连、看门狗、对账
 │   └── vscode/              唯一允许导入 vscode 的目录
 │       ├── extension.ts     组合根：读设置、构造并注入适配器、消费 pending、dispose
-│       ├── commands.ts      命令注册/委托、消息提示、recordOpened 写入 workspaceState
+│       ├── commands.ts      命令注册/委托、消息提示、recordOpened 写入 workspaceState（置顶/清理薄适配）
 │       ├── tree.ts          TreeDataProvider/TreeView：渲染、展开回写、reveal、message、contextValue、相对时间重绘
 │       ├── pickers.ts       项目内与全局 QuickPick 适配；只返回选择，不直接启动；不使用 QuickPickItem.tooltip 提案字段
 │       ├── terminal.ts      openTerminal：createTerminal/show、本地 cwd、S1 备用复用表
-│       └── directory-targets.ts v0.2.0：Uri/终端/openFolder/Remote-WSL/只读发行版/~/pending/警告薄适配
+│       ├── directory-targets.ts v0.2.0：Uri/终端/openFolder/Remote-WSL/只读发行版/~/pending/警告薄适配
+│       └── pins-store.ts    v0.3.0：opencodeProjects.pins 的 globalState 读写薄适配（读取校验/写异常容错、从不自动 prune）
 ├── test/
 │   ├── architecture.test.ts 扫描 src/core，禁止 vscode 导入
 │   ├── core/
@@ -352,7 +365,10 @@ opencode-wsl-vscode-sidebar/
 │   │   ├── launch.test.ts
 │   │   ├── paths.test.ts    v0.2.0：AC-27 路径分类/虚拟工作区/~ 展开/远程 URI
 │   │   ├── directory-actions.test.ts v0.2.0：AC-28..AC-32、AC-34 与 pending
-│   │   ├── manifest.test.ts v0.2.0：AC-33/AC-34/旧 AC-11 清单与源码静态断言
+│   │   ├── manifest.test.ts v0.2.0/v0.3.0：AC-33/AC-34/AC-36..40/AC-48..50 清单与源码静态断言
+│   │   ├── pins.test.ts     v0.3.0：AC-42/45/49/50 pins 解析/上限/置顶/失效清理
+│   │   ├── pin-commands.test.ts v0.3.0：AC-33/42/45/48/49 参数提取/合格性/prune 门控行为
+│   │   ├── pins-store.test.ts v0.3.0：AC-42/49/50 fake Memento 读写容错与序列化
 │   │   └── coordinator.test.ts
 │   └── support/
 │       ├── builders.ts      session/project/snapshot/prefs 构造器
@@ -370,7 +386,8 @@ opencode-wsl-vscode-sidebar/
 - `sse.ts` 只做字节流 → 帧（含心跳/注释标记），不做重连；`api.ts` 的 `openEventStream` 只发起单次连接并转发 open/frame/activity/closed，不含退避或看门狗。
 - `coordinator.ts` 是唯一状态与网络定时器所有者：SSE 建立/断线重连退避、心跳看门狗、事件去抖、单飞快照刷新、请求代号、重连/周期对账、重新发现都由它调度。它只依赖注入的端口：`discover(force)`、`fetchSnapshot`、`sessionExists`、`openEventStream`、时钟/定时器。`wsl.ts` 只提供发现能力和缓存，不决定何时重新发现。
 - `launch.ts` 是共享启动用例的唯一实现：树、项目 QuickPick、全局 QuickPick 都走它。端口为 `{ sessionExists, openTerminal, recordOpened, now }`，返回类型化结果（`opened | invalid | missing | offline | failed`），不弹 UI、不导入 `vscode`。
-- `commands.ts` 是 VS Code 外壳：注册/委托命令、把启动结果转成提示；`recordOpened` 适配器只在终端成功创建并 `show()` 后写 `workspaceState.lastSessionID`。当前项目每次从它和快照推导，不另存。
+- `commands.ts` 是 VS Code 外壳：注册/委托命令、把启动结果转成提示；`recordOpened` 适配器只在终端成功创建并 `show()` 后写 `workspaceState.lastSessionID`。当前项目每次从它和快照推导，不另存。v0.3.0 的置顶/清理命令参数提取、合格性与 no-op/prune 决策位于纯逻辑 `core/pin-commands.ts`，`commands.ts` 只调用计划函数、写 `pins-store.ts` 并 render。
+- `pins-store.ts` 是 `opencodeProjects.pins` 的薄存储适配：读取经 `parsePins` 校验且异常返回空 pins，写入经 `serializePins` 且吞掉 Memento 更新异常；读取/render 不自动 prune。
 - `terminal.ts` 只实现 `openTerminal` 与 S1 备用复用映射；`tree.ts` 和 `pickers.ts` 不直接创建终端、不取数、不写持久化。
 - `presenter.ts` 输出纯行描述（项目/会话/`… N more`/底部切换/状态行 + QuickPick 行）；`tree.ts` 和 `pickers.ts` 只把图标种类、命令 ID、文本映射成 VS Code 对象。
 - `prefs.ts` 保持纯状态迁移；树适配器只上报用户展开/折叠事件，程序触发的 `reveal` 不写入用户偏好。
@@ -524,9 +541,9 @@ opencode-wsl-vscode-sidebar/
 
 - 规格：新增 `docs/specs/dual-tree-sidebar.md`（AC-36 至 AC-41）与 `docs/specs/pinning-and-recent-projects.md`（AC-42 至 AC-51、AC-53）；重写旧规格 AC-2/AC-3、补充 AC-11、非目标、术语、边界、接口、可观测性与开放问题；初始 `draft`，实现与验证通过后转 `active`，AC-41/AC-53 保持手工未勾选。
 - 范围：单 TreeView `opencodeProjects.projects` 固定 `section:windows` → `section:wsl`，空区占位 `No Windows projects` / `No WSL projects`，全局 footer 仅当两区合格项目总数大于 6；新增 `src/core/pins.ts` 与独立 `opencodeProjects.pins`（`{ version: 1, projects, sessions }`），项目/会话置顶排序、每区最近 6（置顶与当前不占额）、会话 3/10 配额（置顶不占、hidden 只计非置顶截断）、QuickPick 策略、逐项失效行 `stalePin:*` 与 `×`、不自动静默 prune、写入时按最新 `live` 非截断快照 prune；旧 `opencodeProjects.prefs` 形状不变。
-- 适配与清单：`tree.ts` 支持 section/占位/stale 行、`getParent`、`createPinsStore(globalState)` 注入；`commands.ts` 新命令 `pinProject`/`unpinProject`/`pinSession`/`unpinSession`/`removePinnedItem` 参数安全提取与校验；`pickers.ts` 置顶排序与标记；`l10n`/NLS 中英文完整；`package.json`/`package-lock.json` 版本 `0.3.0` 与 `view/item/context` inline/右键菜单；保留视图 ID、既有 6 命令、2 设置、`capabilities`、`extensionKind` 与 `activationEvents`。
-- 测试：新增 `test/core/pins.test.ts`；更新 `model.test.ts`（当前不占 6、分区排序与配额矩阵）、`presenter.test.ts`（section 根结构/占位/footer 6/7/5+5/逐项 stale ×/contextValue/QuickPick）、`manifest.test.ts`（新命令/菜单/contextValue/版本/适配静态断言）；`prefs.test.ts` 旧断言不变。
-- 验证：`npm run check`（Node 24）249/249 通过；`check.py --git --language` 7 spec(s), 0 error(s), 0 warning(s)；`npm run bundle` 生成 `dist/extension.js` 163.8kb；`npm run package` 生成 VSIX 12 个条目（56.45 KB），无 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap、`node_modules/` 或 `RequirementDocument.md`；详见 `docs/specs/pinning-and-recent-projects.md` 实现与验证记录。
+- 适配与清单：`tree.ts` 支持 section/占位/stale 行、`getParent`、`extension.ts` 注入独立 `src/vscode/pins-store.ts`（读写容错、不自动 prune）；`commands.ts` 新命令 `pinProject`/`unpinProject`/`pinSession`/`unpinSession`/`removePinnedItem` 改为调用纯逻辑 `src/core/pin-commands.ts`（TreeNode/row/字符串参数、严格 `row.kind` 校验与 stale kind+标识、合格性、no-op 与 live 非截断 prune 门控）；`pins.ts` 无变化/无效/上限 set/toggle 返回规范化状态（干净输入保引用）；`pickers.ts` 置顶排序与标记；`l10n`/NLS 中英文完整（含 section `Windows`/`WSL` 标签）；`package.json`/`package-lock.json` 版本 `0.3.0` 与 `view/item/context` inline/右键菜单；保留视图 ID、既有 6 命令、2 设置、`capabilities`、`extensionKind` 与 `activationEvents`。
+- 测试：新增 `test/core/pins.test.ts`、`test/core/pin-commands.test.ts`、`test/core/pins-store.test.ts`；更新 `model.test.ts`（当前不占 6、分区排序与配额矩阵、非数组 pins 防御）、`presenter.test.ts`（section 根结构/占位/footer 6/7/5+5/逐项 stale ×/contextValue/QuickPick、AC-47 折叠态约定与 `recovering` running flags）、`manifest.test.ts`（新命令/菜单/contextValue/版本/适配与 `pin-commands`/`pins-store` 静态断言，未放宽旧断言）；`prefs.test.ts` 旧断言不变。
+- 验证（P3 收敛补丁后）：`npm run check`（Node 24）263/263 通过（263 tests / 263 pass / 0 fail）；`check.py --git --language` 7 spec(s), 0 error(s), 0 warning(s)；`npm run bundle` 生成 `dist/extension.js` 166.8kb；`npm run package` 生成 VSIX 12 个条目（57.25 KB），无 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap、`node_modules/` 或 `RequirementDocument.md`；详见 `docs/specs/pinning-and-recent-projects.md` 实现与验证记录。
 - 待验：AC-41（真实 Windows 双树渲染/旧展开/Show all/共享刷新）、AC-53（真实 Windows 置顶/清理/持久化）与旧 AC-12/AC-35 保持手工未勾选；不实现终端检测与自动恢复（留待 v0.4.0/v0.5.0）。
 
 ## 13. v0.2.0 实施与验证记录

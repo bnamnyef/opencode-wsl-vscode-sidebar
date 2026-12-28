@@ -85,8 +85,11 @@ owner: lobmag
 - Green（模型/展示层与适配）：实现 `model.ts` 的 `projectSectionForPath`/`SidebarSection` 与固定双区模型、`presenter.ts` 的 section/placeholder/stale 行与 footer/QuickPick 策略；`tree.ts` 递归 section 节点、`getParent` 支持 section、分区展开事件不写 `expanded`；`commands.ts`、`pickers.ts`、`extension.ts` 与 l10n/清单接入后运行 `npm run check` 通过（249/249），`check.py --git --language` 输出 7 spec(s), 0 error(s), 0 warning(s)。
 - 验证（2026-12-28）：`npm run bundle` 生成单个 `dist/extension.js` 163.8kb；`npm run package` 生成 `release/opencode-wsl-vscode-sidebar.vsix`（12 files，56.45 KB），条目仅含清单、LICENSE、README、`package.json`、`package.nls*.json`、`dist/extension.js`、`l10n/bundle.l10n*.json` 与 `media/opencode.svg`，不含 `src/`、`test/`、`docs/`、`.swarm/`、`.worktrees/`、sourcemap、`node_modules/` 或 `RequirementDocument.md`。
 - AC-36 至 AC-40 已由自动化测试、清单静态断言与 VSIX 检查覆盖；AC-41 需真实 Windows VS Code 手工验收，保持未勾选，本规格状态保持 `active`。
+- 2026-12-28 P3 收敛补丁：`src/core/pin-commands.ts` 表驱动行为测试覆盖 TreeNode/行/字符串参数、严格 `row.kind` 校验、Windows/WSL 合格项目与根会话、no-op 与 live 非截断 prune 门控及无副作用；`tree.ts` 显式排除 section 主命令并继续只读注入的 `src/vscode/pins-store.ts`；section 标签 `Windows`/`WSL` 纳入 `localizeTreeLabel` 与中英文 l10n 资源；补非数组 pins 模型防御、`recovering` running-flags 与 AC-47 折叠态断言；manifest 静态断言补充 `pin-commands.ts`/`pins-store.ts` 与无 vscode 值导入检查，未放宽旧断言。
+- 2026-12-28 最终验证（263 个测试）：`npm run check` 263/263 通过；`check.py --git --language` 7 spec(s), 0 error(s), 0 warning(s)；`npm run bundle` 166.8kb；`npm run package` 生成 12 条目 VSIX（57.25 KB）；AC-41 保持手工未勾选，规格保持 `active`。
 
 ## 变更记录
 
 - 2026-12-28 初始版本，冻结 AC-36 至 AC-41（status=draft，commit `8e60e9a`）
 - 2026-12-28 实现双区模型、presenter section/占位/footer、tree/commands/pickers/extension 接线与 0.3.0 清单；`npm run check` 249/249、`check.py` 0/0、bundle 与 VSIX 通过；status 改为 `active`，AC-36 至 AC-40 勾选，AC-41 保持手工待验
+- 2026-12-28 P3 收敛补丁：补 `pin-commands`/`pins-store` 行为与存储测试、section 标签本地化与 manifest 静态断言；263 个测试、check.py 0/0、bundle 166.8kb 与 VSIX 12 条目 57.25 KB 通过，AC-41 保持手工待验
