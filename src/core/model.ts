@@ -7,8 +7,10 @@
  *
  * Public API: domain types, `DEFAULT_SIDEBAR_LIMITS`, `basename`, `timeAgo`,
  * `mergeSessions`, `projectKeyForSession`, `isEligibleSession`,
- * `currentProjectKey`, `groupSessions`, `buildSidebarModel`.
+ * `currentProjectKey`, `groupSessions`, `projectSectionForPath`,
+ * `buildSidebarModel`.
  */
+import { classifyTargetPath } from "./paths.ts"
 
 export type SessionLike = {
   id: string
@@ -30,11 +32,14 @@ export type Prefs = {
   showAll: boolean
 }
 
+export type SidebarSectionId = "windows" | "wsl"
+
 export type SidebarSession = {
   id: string
   title: string
   time: string
   running: boolean
+  pinned: boolean
 }
 
 export type SidebarGroup = {
@@ -44,9 +49,21 @@ export type SidebarGroup = {
   expanded: boolean
   sessions: SidebarSession[]
   hidden: number
+  pinned: boolean
+  current: boolean
+  section: SidebarSectionId
+}
+
+export type SidebarSection = {
+  id: SidebarSectionId
+  groups: SidebarGroup[]
+  totalProjects: number
+  hiddenProjects: number
 }
 
 export type SidebarModel = {
+  sections: Record<SidebarSectionId, SidebarSection>
+  /** Visible groups flattened in fixed section order (Windows then WSL). */
   groups: SidebarGroup[]
   totalProjects: number
   hiddenProjects: number
@@ -244,6 +261,11 @@ export function groupSessions(
   return result
 }
 
+export type SidebarPinsInput = {
+  projects?: readonly string[]
+  sessions?: readonly string[]
+}
+
 export type BuildSidebarModelInput = {
   sessions: readonly SessionLike[]
   projects: readonly ProjectLike[]
@@ -252,44 +274,161 @@ export type BuildSidebarModelInput = {
   prefs: Prefs
   now: number
   limits?: Partial<SidebarLimits>
+  pins?: SidebarPinsInput
+}
+
+export const SIDEBAR_SECTION_ORDER: readonly SidebarSectionId[] = Object.freeze([
+  "windows",
+  "wsl",
+])
+
+/** Classify a project canonical key into its fixed sidebar section. */
+export function projectSectionForPath(key: string): SidebarSectionId | undefined {
+  const classified = classifyTargetPath(key)
+  if (classified.kind === "windows") return "windows"
+  if (classified.kind === "wsl") return "wsl"
+  return undefined
+}
+
+function pinSet(values: readonly string[] | undefined): Set<string> {
+  const result = new Set<string>()
+  if (!Array.isArray(values)) return result
+  for (const value of values) {
+    if (typeof value === "string" && value.length > 0) result.add(value)
+  }
+  return result
+}
+
+function projectRank(
+  group: RawGroup,
+  currentKey: string | undefined,
+  pinned: ReadonlySet<string>,
+): number {
+  const isPinned = pinned.has(group.key)
+  const isCurrent = currentKey !== undefined && group.key === currentKey
+  if (isPinned && isCurrent) return 0
+  if (isPinned) return 1
+  if (isCurrent) return 2
+  return 3
 }
 
 /**
- * Build the view-ready sidebar model. Callers pass effective `prefs.expanded`
- * (see `effectiveExpandedForTarget`); sessions are never pinned by a current
- * session id, only the current project is pinned first.
+ * Build the view-ready sidebar model.
+ *
+ * Projects are partitioned by `projectSectionForPath` in fixed Windows then
+ * WSL order. Within each section projects sort as: pinned current, other
+ * pinned (updated desc, canonical asc), current unpinned, remaining (updated
+ * desc, canonical asc). With `showAll = false`, each section shows every
+ * pinned project, its current project, and up to `limits.projects` remaining
+ * non-pinned non-current projects. Sessions sort pinned first then unpinned
+ * (each by updated desc, id asc); pinned sessions never consume the 3/10
+ * quota and `hidden` counts only truncated non-pinned sessions.
  */
 export function buildSidebarModel(input: BuildSidebarModelInput): SidebarModel {
   const limits: SidebarLimits = { ...DEFAULT_SIDEBAR_LIMITS, ...input.limits }
-  const groups = groupSessions(input.sessions, input.projects, input.currentKey)
+  const pinnedProjects = pinSet(input.pins?.projects)
+  const pinnedSessions = pinSet(input.pins?.sessions)
   const expanded = new Set(input.prefs.expanded)
-  const selected = input.prefs.showAll ? groups : groups.slice(0, limits.projects)
+  const currentKey = input.currentKey
 
-  return {
-    groups: selected.map((group) => {
+  const allGroups = groupSessions(input.sessions, input.projects, currentKey)
+    .map((group) => ({ group, section: projectSectionForPath(group.key) }))
+    .filter(
+      (entry): entry is { group: RawGroup; section: SidebarSectionId } =>
+        entry.section !== undefined,
+    )
+    .sort((left, right) => {
+      const rankDiff =
+        projectRank(left.group, currentKey, pinnedProjects) -
+        projectRank(right.group, currentKey, pinnedProjects)
+      if (rankDiff !== 0) return rankDiff
+      if (left.group.updated !== right.group.updated) {
+        return right.group.updated - left.group.updated
+      }
+      return left.group.key.localeCompare(right.group.key)
+    })
+
+  const buildSection = (section: SidebarSectionId): SidebarSection => {
+    const sorted = allGroups
+      .filter((entry) => entry.section === section)
+      .map((entry) => entry.group)
+    let visibleGroups: RawGroup[]
+    if (input.prefs.showAll) {
+      visibleGroups = sorted
+    } else {
+      const pinned = sorted.filter((group) => pinnedProjects.has(group.key))
+      const current =
+        currentKey === undefined
+          ? []
+          : sorted.filter(
+              (group) => group.key === currentKey && !pinnedProjects.has(group.key),
+            )
+      const rest = sorted.filter(
+        (group) => group.key !== currentKey && !pinnedProjects.has(group.key),
+      )
+      visibleGroups = [...pinned, ...current, ...rest.slice(0, limits.projects)]
+    }
+
+    const groups: SidebarGroup[] = visibleGroups.map((group) => {
       const isExpanded = expanded.has(group.key)
-      const ordered = [...group.sessions].sort(
+      const sortedSessions = [...group.sessions].sort(
         (left, right) =>
           right.time.updated - left.time.updated || left.id.localeCompare(right.id),
       )
-      const visible = ordered.slice(0, isExpanded ? limits.expanded : limits.collapsed)
+      const pinned = sortedSessions.filter((session) => pinnedSessions.has(session.id))
+      const unpinned = sortedSessions.filter(
+        (session) => !pinnedSessions.has(session.id),
+      )
+      const nonPinnedLimit = isExpanded ? limits.expanded : limits.collapsed
+      const visiblePinned = pinned
+      const visibleUnpinned = unpinned.slice(0, nonPinnedLimit)
+      const hidden = Math.max(0, unpinned.length - visibleUnpinned.length)
+
+      const mapSession = (session: SessionLike, isPinned: boolean) => ({
+        id: session.id,
+        title: session.title?.trim() || "(untitled)",
+        time: timeAgo(session.time.updated, input.now),
+        running: input.runningIDs.has(session.id),
+        pinned: isPinned,
+      })
 
       return {
         key: group.key,
         name: group.name,
         updated: group.updated,
         expanded: isExpanded,
-        sessions: visible.map((session) => ({
-          id: session.id,
-          title: session.title?.trim() || "(untitled)",
-          time: timeAgo(session.time.updated, input.now),
-          running: input.runningIDs.has(session.id),
-        })),
-        hidden: Math.max(0, ordered.length - visible.length),
+        sessions: [
+          ...visiblePinned.map((session) => mapSession(session, true)),
+          ...visibleUnpinned.map((session) => mapSession(session, false)),
+        ],
+        hidden,
+        pinned: pinnedProjects.has(group.key),
+        current: currentKey !== undefined && group.key === currentKey,
+        section,
       }
-    }),
-    totalProjects: groups.length,
-    hiddenProjects: Math.max(0, groups.length - selected.length),
+    })
+
+    return {
+      id: section,
+      groups,
+      totalProjects: sorted.length,
+      hiddenProjects: Math.max(0, sorted.length - visibleGroups.length),
+    }
+  }
+
+  const sections: Record<SidebarSectionId, SidebarSection> = {
+    windows: buildSection("windows"),
+    wsl: buildSection("wsl"),
+  }
+  const groups = [...sections.windows.groups, ...sections.wsl.groups]
+  const totalProjects = sections.windows.totalProjects + sections.wsl.totalProjects
+  const hiddenProjects = sections.windows.hiddenProjects + sections.wsl.hiddenProjects
+
+  return {
+    sections,
+    groups,
+    totalProjects,
+    hiddenProjects,
     showAll: input.prefs.showAll,
   }
 }

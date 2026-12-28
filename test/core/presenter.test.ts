@@ -1,4 +1,6 @@
 // @spec:opencode-wsl-vscode-sidebar @ac:AC-2 @ac:AC-3 @ac:AC-4 @ac:AC-12
+// @spec:dual-tree-sidebar @ac:AC-36 @ac:AC-37 @ac:AC-38 @ac:AC-39 @ac:AC-40 @ac:AC-41
+// @spec:pinning-and-recent-projects @ac:AC-42 @ac:AC-43 @ac:AC-44 @ac:AC-45 @ac:AC-46 @ac:AC-47 @ac:AC-48 @ac:AC-49 @ac:AC-50 @ac:AC-51 @ac:AC-53
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
@@ -8,6 +10,7 @@ import {
   sanitizeSingleLine,
   sanitizeTitle,
   type ProjectTreeRow,
+  type SectionTreeRow,
   type TreeRow,
   type TreeViewInput,
 } from "../../src/core/presenter.ts"
@@ -60,15 +63,25 @@ function ofKind<K extends TreeRow["kind"]>(
   return rows.filter((row): row is Extract<TreeRow, { kind: K }> => row.kind === kind)
 }
 
+function sectionRowsOf(view: { rows: TreeRow[] }): SectionTreeRow[] {
+  return ofKind(view.rows, "section")
+}
+
 function projectRowsOf(view: { rows: TreeRow[] }): ProjectTreeRow[] {
-  return ofKind(view.rows, "project")
+  const result: ProjectTreeRow[] = []
+  for (const section of sectionRowsOf(view)) {
+    result.push(...ofKind(section.children, "project"))
+  }
+  return result
 }
 
 function allTreeRows(rows: TreeRow[]): TreeRow[] {
   const result: TreeRow[] = []
   for (const row of rows) {
     result.push(row)
-    if (row.kind === "project") result.push(...allTreeRows(row.children))
+    if (row.kind === "section" || row.kind === "project") {
+      result.push(...allTreeRows(row.children))
+    }
   }
   return result
 }
@@ -107,15 +120,30 @@ test("first-load failure shows a clickable retry row with a sanitized error reas
   assert.deepEqual(view.transient, {})
 })
 
-test("empty live snapshot shows the empty row", () => {
+test("empty live snapshot shows both sections with empty placeholders", () => {
+  // AC-38: with a snapshot (including an empty one) both sections always exist.
   const view = buildTreeView(
     treeInput({ snapshot: makeSnapshot(), status: "live" }),
   )
-  assert.deepEqual(view.rows.map((row) => row.id), ["status:empty"])
-  const row = view.rows[0]
-  assert.equal(row.kind, "status")
-  if (row.kind === "status") assert.equal(row.reason, "empty")
-  assert.equal(row.label, "No recent sessions")
+  assert.deepEqual(view.rows.map((row) => row.id), [
+    "section:windows",
+    "section:wsl",
+  ])
+  const sections = sectionRowsOf(view)
+  assert.deepEqual(
+    sections.map((row) => [row.id, row.section, row.contextValue, row.label]),
+    [
+      ["section:windows", "windows", "opencode.section", "Windows"],
+      ["section:wsl", "wsl", "opencode.section", "WSL"],
+    ],
+  )
+  assert.deepEqual(
+    sections.map((row) => ofKind(row.children, "placeholder").map((p) => [p.id, p.label, p.icon])),
+    [
+      [["placeholder:windows", "No Windows projects", "placeholder"]],
+      [["placeholder:wsl", "No WSL projects", "placeholder"]],
+    ],
+  )
   assert.equal(view.currentKey, undefined)
   assert.equal(view.autoExpandKey, undefined)
   assert.equal(view.message, undefined)
@@ -139,7 +167,11 @@ test("offline state keeps the old nested tree and puts an offline row on top", (
     assert.deepEqual(view.rows[0].action, { type: "retry" })
     assert.match(view.rows[0].tooltip, /fetch failed at retry/)
   }
-  assert.deepEqual(view.rows.map((row) => row.kind), ["status", "project", "project"])
+  assert.deepEqual(view.rows.map((row) => row.kind), [
+    "status",
+    "section",
+    "section",
+  ])
   const projectRows = projectRowsOf(view)
   assert.equal(projectRows[0].expanded, true)
   assert.equal(projectRows[0].children.length, 1)
@@ -149,7 +181,11 @@ test("offline state keeps the old nested tree and puts an offline row on top", (
   const emptyOffline = buildTreeView(
     treeInput({ snapshot: makeSnapshot(), status: "error" }),
   )
-  assert.deepEqual(emptyOffline.rows.map((row) => row.id), ["status:offline"])
+  assert.deepEqual(emptyOffline.rows.map((row) => row.id), [
+    "status:offline",
+    "section:windows",
+    "section:wsl",
+  ])
 })
 
 test("error with a stale snapshot preserves old rows and uses status:offline, not status:error", () => {
@@ -600,27 +636,36 @@ test("session and project titles are sanitized/truncated with full title preserv
   assert.ok(rows[2].tooltip.length > 500)
 })
 
-test("canonical paths and project keys are sanitized in tooltips and QuickPick details", () => {
-  const rawKey = "/tmp/weird\u0000path\nwith\tcontrols"
+test("valid canonical paths appear in tooltips and QuickPick details while invalid keys are excluded", () => {
+  // AC-36: invalid canonical paths (control characters / relative paths) are
+  // excluded from both sections; valid paths keep their literal spaces.
+  const rawKey = "/tmp/weird path with spaces"
   const snapshot = makeSnapshot({
-    sessions: [makeSession("ses_1", "p1", rawKey, NOW, { title: "Task" })],
-    projects: [makeProject("p1", rawKey, "Weird")],
+    sessions: [
+      makeSession("ses_1", "p1", rawKey, NOW, { title: "Task" }),
+      makeSession("ses_2", "pbad", "relative/\u0000bad", NOW - 1, { title: "Bad" }),
+    ],
+    projects: [
+      makeProject("p1", rawKey, "Weird"),
+      makeProject("pbad", "relative/\u0000bad", "Bad project"),
+    ],
   })
   const view = buildTreeView(
     treeInput({ snapshot, prefs: { expanded: [rawKey], showAll: false } }),
   )
   const project = projectRowsOf(view)[0]
   assert.equal(project.projectKey, rawKey)
-  assert.equal(project.tooltip, "/tmp/weird path with controls")
+  assert.equal(project.tooltip, "/tmp/weird path with spaces")
   const session = ofKind(project.children, "session")[0]
-  assert.match(session.tooltip, /Project: \/tmp\/weird path with controls/)
+  assert.match(session.tooltip, /Project: \/tmp\/weird path with spaces/)
+  assert.equal(projectRowsOf(view).some((row) => row.projectKey.includes("relative")), false)
 
   const quickPick = buildProjectPickerRows({ snapshot, projectKey: rawKey, now: NOW })
   assert.equal(quickPick.length, 1)
   assert.equal(quickPick[0].projectKey, rawKey)
-  assert.equal(quickPick[0].detail, "/tmp/weird path with controls")
+  assert.equal(quickPick[0].detail, "/tmp/weird path with spaces")
   assert.equal(quickPick[0].projectName, "Weird")
-  assert.match(quickPick[0].tooltip, /Project: \/tmp\/weird path with controls/)
+  assert.match(quickPick[0].tooltip, /Project: \/tmp\/weird path with spaces/)
 
   const forbidden = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/
   for (const row of allTreeRows(view.rows)) {
@@ -654,7 +699,9 @@ test("sanitize helpers clean controls, collapse whitespace, and truncate by code
 })
 
 test("BiDi and zero-width characters are stripped from labels, tooltips and QuickPick fields", () => {
-  const rawKey = "/tmp/pro\u202Eject\u200B"
+  // Use a valid canonical key so the project stays in the WSL section; the
+  // invisible characters are exercised in project name and session title.
+  const rawKey = "/tmp/project"
   const rawTitle = "Repo\u202Egnp.exe\u200B\u2066 hidden\uFEFF"
   const rawProjectName = "Pro\u200Bject\u202E A"
   const snapshot = makeSnapshot({
@@ -847,7 +894,16 @@ test("project rows with only ineligible sessions are not shown", () => {
     projects: [makeProject("p1", "/a", "Alpha"), makeProject("global", "/")],
   })
   const view = buildTreeView(treeInput({ snapshot }))
-  assert.deepEqual(view.rows.map((row) => row.id), ["status:empty"])
+  assert.deepEqual(view.rows.map((row) => row.id), [
+    "section:windows",
+    "section:wsl",
+  ])
+  assert.deepEqual(
+    sectionRowsOf(view).map((section) =>
+      section.children.map((child) => (child.kind === "placeholder" ? child.label : child.id)),
+    ),
+    [["No Windows projects"], ["No WSL projects"]],
+  )
 })
 
 // @spec:target-path-actions @ac:AC-28 @ac:AC-33
@@ -887,4 +943,487 @@ test("project and session rows expose targetDirectory and contextValue without c
     sessions.map((row) => row.sessionID),
     ["ses_dir", "ses_empty", "ses_bad", "ses_dotdot"],
   )
+})
+
+test("recovering without a snapshot keeps message and rows empty", () => {
+  const view = buildTreeView(treeInput({ status: "recovering" }))
+  assert.deepEqual(view.rows, [])
+  assert.equal(view.message, "Starting OpenCode service…")
+  assert.deepEqual(view.expandedKeys, [])
+})
+
+// @spec:dual-tree-sidebar @ac:AC-36 @ac:AC-37
+test("root rows keep fixed Windows then WSL sections with projects only in their classified section", () => {
+  const snapshot = makeSnapshot({
+    projects: [
+      makeProject("pwin", "/mnt/c/work", "Win Work"),
+      makeProject("pwsl", "/home/me/work", "WSL Work"),
+      makeProject("pwin2", "D:\\data", "Win Data"),
+      makeProject("pinvalid", "relative/path", "Invalid"),
+    ],
+    sessions: [
+      makeSession("ses_win", "pwin", "/mnt/c/work", NOW - 1_000, { title: "Win session" }),
+      makeSession("ses_win2", "pwin2", "D:\\data", NOW - 2_000, { title: "Data session" }),
+      makeSession("ses_wsl", "pwsl", "/home/me/work", NOW - 3_000, { title: "WSL session" }),
+      makeSession("ses_invalid", "pinvalid", "relative/path", NOW, { title: "Bad" }),
+    ],
+  })
+  const view = buildTreeView(
+    treeInput({
+      snapshot,
+      prefs: { expanded: ["/mnt/c/work", "/home/me/work"], showAll: true },
+    }),
+  )
+  assert.deepEqual(view.rows.map((row) => row.id), [
+    "section:windows",
+    "section:wsl",
+  ])
+  const sections = sectionRowsOf(view)
+  assert.deepEqual(sections.map((row) => row.id), ["section:windows", "section:wsl"])
+  assert.deepEqual(
+    sections[0].children.map((row) => (row.kind === "project" ? row.projectKey : row.id)),
+    ["/mnt/c/work", "D:\\data"],
+  )
+  assert.deepEqual(
+    sections[1].children.map((row) => (row.kind === "project" ? row.projectKey : row.id)),
+    ["/home/me/work"],
+  )
+  const winProject = sectionRowsOf(view)[0].children[0]
+  assert.equal(winProject.kind, "project")
+  if (winProject.kind === "project") {
+    assert.deepEqual(
+      winProject.children.map((row) => (row.kind === "session" ? row.sessionID : row.id)),
+      ["ses_win"],
+    )
+  }
+  assert.equal(projectRowsOf(view).some((row) => row.projectKey === "relative/path"), false)
+  assert.equal(view.model?.totalProjects, 3)
+  // Status rows stay before sections; footer stays after sections.
+  const degraded = buildTreeView(
+    treeInput({ snapshot, status: "degraded", prefs: { expanded: [], showAll: true } }),
+  )
+  assert.deepEqual(degraded.rows.slice(0, 3).map((row) => row.id), [
+    "status:offline",
+    "section:windows",
+    "section:wsl",
+  ])
+})
+
+test("sections hold placeholders independently and do not move projects across sections", () => {
+  const onlyWindows = makeSnapshot({
+    projects: [makeProject("pw", "/mnt/c/win", "Win")],
+    sessions: [makeSession("ses_w", "pw", "/mnt/c/win", NOW)],
+  })
+  const winView = buildTreeView(
+    treeInput({ snapshot: onlyWindows, prefs: { expanded: ["/mnt/c/win"], showAll: false } }),
+  )
+  const winSections = sectionRowsOf(winView)
+  assert.equal(winSections[0].children[0].kind, "project")
+  assert.deepEqual(
+    winSections[1].children.map((row) => [row.kind, row.id, row.label]),
+    [["placeholder", "placeholder:wsl", "No WSL projects"]],
+  )
+
+  const onlyWsl = makeSnapshot({
+    projects: [makeProject("pl", "/home/me/wsl", "WSL")],
+    sessions: [makeSession("ses_l", "pl", "/home/me/wsl", NOW)],
+  })
+  const wslView = buildTreeView(
+    treeInput({ snapshot: onlyWsl, prefs: { expanded: ["/home/me/wsl"], showAll: false } }),
+  )
+  const wslSections = sectionRowsOf(wslView)
+  assert.deepEqual(
+    wslSections[0].children.map((row) => [row.kind, row.id, row.label]),
+    [["placeholder", "placeholder:windows", "No Windows projects"]],
+  )
+  assert.equal(wslSections[1].children[0].kind, "project")
+})
+
+// @spec:dual-tree-sidebar @ac:AC-39
+test("global footer appears iff both sections together exceed the limit and toggles showAll", () => {
+  const six = makeSnapshot({
+    projects: Array.from({ length: 6 }, (_, index) => makeProject(`p${index}`, `/home/p${index}`)),
+    sessions: Array.from({ length: 6 }, (_, index) =>
+      makeSession(`s${index}`, `p${index}`, `/home/p${index}`, NOW - index),
+    ),
+  })
+  assert.deepEqual(ofKind(buildTreeView(treeInput({ snapshot: six })).rows, "footer"), [])
+
+  const fiveFive = makeSnapshot({
+    projects: [
+      ...Array.from({ length: 5 }, (_, index) => makeProject(`w${index}`, `/mnt/c/p${index}`)),
+      ...Array.from({ length: 5 }, (_, index) => makeProject(`l${index}`, `/home/p${index}`)),
+    ],
+    sessions: [
+      ...Array.from({ length: 5 }, (_, index) =>
+        makeSession(`ws${index}`, `w${index}`, `/mnt/c/p${index}`, NOW - index),
+      ),
+      ...Array.from({ length: 5 }, (_, index) =>
+        makeSession(`ls${index}`, `l${index}`, `/home/p${index}`, NOW - index),
+      ),
+    ],
+  })
+  const tenView = buildTreeView(treeInput({ snapshot: fiveFive }))
+  assert.equal(projectRowsOf(tenView).length, 10)
+  assert.equal(tenView.model?.totalProjects, 10)
+  assert.equal(tenView.model?.hiddenProjects, 0)
+  const tenFooter = ofKind(tenView.rows, "footer")
+  assert.equal(tenFooter.length, 1)
+  assert.equal(tenFooter[0].label, "Show all 10 projects")
+  assert.equal(tenView.rows[tenView.rows.length - 1].id, "footer:showAll")
+  assert.equal(tenView.rows.some((row) => row.id === "footer:showAll"), true)
+
+  const sevenSeven = makeSnapshot({
+    projects: [
+      ...Array.from({ length: 7 }, (_, index) => makeProject(`w${index}`, `/mnt/c/p${index}`)),
+      ...Array.from({ length: 7 }, (_, index) => makeProject(`l${index}`, `/home/p${index}`)),
+    ],
+    sessions: [
+      ...Array.from({ length: 7 }, (_, index) =>
+        makeSession(`ws${index}`, `w${index}`, `/mnt/c/p${index}`, NOW - index),
+      ),
+      ...Array.from({ length: 7 }, (_, index) =>
+        makeSession(`ls${index}`, `l${index}`, `/home/p${index}`, NOW - index),
+      ),
+    ],
+  })
+  const recent = buildTreeView(treeInput({ snapshot: sevenSeven }))
+  assert.equal(projectRowsOf(recent).length, 12)
+  assert.equal(recent.model?.totalProjects, 14)
+  assert.equal(recent.model?.hiddenProjects, 2)
+  assert.equal(ofKind(recent.rows, "footer")[0].label, "Show all 14 projects")
+
+  const all = buildTreeView(
+    treeInput({
+      snapshot: sevenSeven,
+      prefs: { expanded: [], showAll: true },
+    }),
+  )
+  assert.equal(projectRowsOf(all).length, 14)
+  assert.equal(all.model?.hiddenProjects, 0)
+  assert.equal(ofKind(all.rows, "footer")[0].label, "Show recent 6")
+
+  const back = buildTreeView(treeInput({ snapshot: sevenSeven }))
+  assert.equal(projectRowsOf(back).length, 12)
+  assert.equal(ofKind(back.rows, "footer")[0].label, "Show all 14 projects")
+})
+
+// @spec:pinning-and-recent-projects @ac:AC-42 @ac:AC-43 @ac:AC-44 @ac:AC-46 @ac:AC-47 @ac:AC-48 @ac:AC-50 @ac:AC-51
+test("pinned project/session rows expose markers, contexts, and preserve primary actions", () => {
+  const snapshot = makeSnapshot({
+    projects: [
+      makeProject("pwin", "/mnt/c/pinned", "Pinned Win"),
+      makeProject("pcur", "/home/cur", "Current WSL"),
+      makeProject("pother", "/home/other", "Other WSL"),
+    ],
+    sessions: [
+      makeSession("ses_win", "pwin", "/mnt/c/pinned", NOW, { title: "Win" }),
+      makeSession("ses_cur_pin", "pcur", "/home/cur", NOW - 1_000, { title: "Pinned session" }),
+      makeSession("ses_cur_plain", "pcur", "/home/cur", NOW, { title: "Plain session" }),
+      makeSession("ses_other", "pother", "/home/other", NOW - 2_000),
+    ],
+  })
+  const pins = { projects: ["/mnt/c/pinned"], sessions: ["ses_cur_pin"] }
+  const view = buildTreeView(
+    treeInput({
+      snapshot,
+      lastSessionID: "ses_cur_plain",
+      prefs: { expanded: ["/mnt/c/pinned", "/home/cur", "/home/other"], showAll: false },
+      pins,
+    }),
+  )
+  const sections = sectionRowsOf(view)
+  const winProject = sections[0].children[0]
+  assert.equal(winProject.kind, "project")
+  if (winProject.kind === "project") {
+    assert.equal(winProject.pinned, true)
+    assert.equal(winProject.contextValue, "opencode.project.pinned")
+    assert.equal(winProject.description, "now · Pinned")
+    assert.match(winProject.tooltip, /Pinned/)
+    assert.deepEqual(winProject.action, { type: "none" })
+  }
+  const wslProjects = sections[1].children.filter(
+    (row): row is ProjectTreeRow => row.kind === "project",
+  )
+  assert.deepEqual(
+    wslProjects.map((row) => [row.projectKey, row.current, row.pinned, row.contextValue]),
+    [
+      ["/home/cur", true, false, "opencode.project"],
+      ["/home/other", false, false, "opencode.project"],
+    ],
+  )
+  const curProject = wslProjects[0]
+  assert.equal(curProject.expanded, true)
+  assert.ok(curProject.children[0].kind === "session")
+  const sessions = ofKind(curProject.children, "session")
+  assert.deepEqual(
+    sessions.map((row) => [row.sessionID, row.pinned, row.contextValue]),
+    [
+      ["ses_cur_pin", true, "opencode.session.pinned"],
+      ["ses_cur_plain", false, "opencode.session"],
+    ],
+  )
+  assert.equal(sessions[0].description, "now · Pinned")
+  assert.match(sessions[0].tooltip, /\nPinned\n/)
+  assert.deepEqual(sessions[0].action, { type: "openSession", sessionID: "ses_cur_pin" })
+  assert.equal(sessions[1].description, "now")
+  assert.equal(sessions[1].tooltip.includes("Pinned"), false)
+})
+
+test("pinned sessions order first with 2 pinned + 3/10 unpinned quotas and more marker", () => {
+  const sessions = [
+    makeSession("ses_pin_old", "p1", "/a", NOW - 30_000),
+    makeSession("ses_pin_new", "p1", "/a", NOW - 20_000),
+    ...Array.from({ length: 12 }, (_, index) =>
+      makeSession(`ses_n${index}`, "p1", "/a", NOW - index * 1_000),
+    ),
+  ]
+  const snapshot = makeSnapshot({
+    projects: [makeProject("p1", "/a", "Alpha")],
+    sessions,
+  })
+  const pins = { projects: [], sessions: ["ses_pin_old", "ses_pin_new"] }
+  const collapsed = buildTreeView(
+    treeInput({
+      snapshot,
+      prefs: { expanded: [], showAll: false },
+      pins,
+      transient: { targetKey: "/a", collapsedKey: "/a" },
+    }),
+  )
+  assert.deepEqual(
+    collapsed.model?.groups[0].sessions.map((session) => [session.id, session.pinned]),
+    [
+      ["ses_pin_new", true],
+      ["ses_pin_old", true],
+      ["ses_n0", false],
+      ["ses_n1", false],
+      ["ses_n2", false],
+    ],
+  )
+  assert.equal(collapsed.model?.groups[0].hidden, 9)
+  assert.deepEqual(projectRowsOf(collapsed)[0].children, [])
+
+  const expanded = buildTreeView(
+    treeInput({ snapshot, prefs: { expanded: ["/a"], showAll: false }, pins }),
+  )
+  const project = projectRowsOf(expanded)[0]
+  assert.equal(project.pinned, false)
+  const rows = ofKind(project.children, "session")
+  assert.deepEqual(
+    rows.map((row) => row.sessionID),
+    ["ses_pin_new", "ses_pin_old", ...Array.from({ length: 10 }, (_, i) => `ses_n${i}`)],
+  )
+  assert.equal(rows[0].pinned, true)
+  assert.equal(rows[2].pinned, false)
+  const more = ofKind(project.children, "more")
+  assert.equal(more.length, 1)
+  assert.equal(more[0].label, "… 2 more")
+  assert.equal(more[0].hidden, 2)
+})
+
+// @spec:pinning-and-recent-projects @ac:AC-49
+test("stale pins render individual rows only for live untruncated snapshots and never count in projects", () => {
+  const snapshot = makeSnapshot({
+    projects: [makeProject("p1", "/home/a", "Alpha")],
+    sessions: [
+      makeSession("ses_a", "p1", "/home/a", NOW),
+      makeSession("ses_arch", "p1", "/home/a", NOW, {
+        time: { updated: NOW, archived: NOW },
+      }),
+    ],
+  })
+  const pins = {
+    projects: ["/home/a", "/gone/project"],
+    sessions: ["ses_a", "ses_gone", "ses_arch"],
+  }
+  const live = buildTreeView(
+    treeInput({
+      snapshot,
+      prefs: { expanded: ["/home/a"], showAll: false },
+      pins,
+    }),
+  )
+  assert.deepEqual(
+    live.rows.map((row) => row.kind),
+    ["section", "section", "stalePin", "stalePin", "stalePin"],
+  )
+  assert.deepEqual(
+    live.rows.slice(2).map((row) => row.id),
+    ["stalePin:project:/gone/project", "stalePin:session:ses_gone", "stalePin:session:ses_arch"],
+  )
+  const staleRows = ofKind(live.rows, "stalePin")
+  for (const row of staleRows) {
+    assert.equal(row.contextValue, "opencode.stalePin")
+    assert.equal(row.icon, "stalePin")
+    assert.equal(row.action.type, "none")
+  }
+  assert.equal(staleRows[0].pinKind, "project")
+  assert.equal(staleRows[0].key, "/gone/project")
+  assert.equal(staleRows[0].projectKey, "/gone/project")
+  assert.equal(staleRows[0].label, "Stale pinned project")
+  assert.equal(staleRows[1].pinKind, "session")
+  assert.equal(staleRows[1].key, "ses_gone")
+  assert.equal(staleRows[1].sessionID, "ses_gone")
+  assert.equal(staleRows[1].label, "Stale pinned session")
+  assert.equal(live.model?.totalProjects, 1)
+  assert.equal(live.model?.hiddenProjects, 0)
+  assert.equal(projectRowsOf(live).some((row) => row.projectKey === "/gone/project"), false)
+
+  for (const status of ["degraded", "error", "loading", "discovering", "recovering"] as const) {
+    const hidden = buildTreeView(
+      treeInput({ snapshot, status, prefs: { expanded: [], showAll: false }, pins }),
+    )
+    assert.equal(ofKind(hidden.rows, "stalePin").length, 0, status)
+  }
+  const truncated = buildTreeView(
+    treeInput({
+      snapshot: { ...snapshot, truncated: true },
+      prefs: { expanded: [], showAll: false },
+      pins,
+    }),
+  )
+  assert.equal(ofKind(truncated.rows, "stalePin").length, 0)
+
+  // Stale rows sit before the footer in root order.
+  const many = makeSnapshot({
+    projects: [
+      ...Array.from({ length: 7 }, (_, index) => makeProject(`p${index}`, `/home/p${index}`)),
+    ],
+    sessions: Array.from({ length: 7 }, (_, index) =>
+      makeSession(`s${index}`, `p${index}`, `/home/p${index}`, NOW - index),
+    ),
+  })
+  const withFooter = buildTreeView(
+    treeInput({
+      snapshot: many,
+      prefs: { expanded: [], showAll: false },
+      pins: { projects: ["/gone"], sessions: [] },
+    }),
+  )
+  assert.deepEqual(withFooter.rows.slice(-2).map((row) => row.id), [
+    "stalePin:project:/gone",
+    "footer:showAll",
+  ])
+  assert.equal(withFooter.model?.hiddenProjects, 1)
+})
+
+// @spec:pinning-and-recent-projects @ac:AC-45 @ac:AC-46
+test("project and global QuickPicks respect pinned ordering and never show ineligible pinned sessions", () => {
+  const snapshot = makeSnapshot({
+    projects: [makeProject("p1", "/a", "Alpha"), makeProject("p2", "/b", "Beta")],
+    sessions: [
+      makeSession("ses_new", "p1", "/a", NOW, { title: "New" }),
+      makeSession("ses_pin_old", "p1", "/a", NOW - 60_000, { title: "Pinned old" }),
+      makeSession("ses_pin_mid", "p1", "/a", NOW - 120_000, { title: "Pinned mid" }),
+      makeSession("ses_other", "p2", "/b", NOW - 30_000, { title: "Other" }),
+      makeSession("ses_child", "p1", "/a", NOW + 10, { parentID: "ses_new" }),
+      makeSession("ses_arch", "p1", "/a", NOW + 10, {
+        time: { updated: NOW, archived: NOW },
+      }),
+      makeSession("ses_global", "global", "/", NOW + 10),
+    ],
+  })
+  const pins = {
+    projects: ["/a"],
+    sessions: ["ses_pin_old", "ses_pin_mid", "ses_child", "ses_arch", "ses_global", "ses_missing"],
+  }
+  const projectRows = buildProjectPickerRows({ snapshot, projectKey: "/a", now: NOW, pins })
+  assert.deepEqual(
+    projectRows.map((row) => [row.sessionID, row.pinned]),
+    [
+      ["ses_pin_old", true],
+      ["ses_pin_mid", true],
+      ["ses_new", false],
+    ],
+  )
+  assert.equal(projectRows[0].description, "1m · Pinned")
+  assert.equal(projectRows[2].description, "now")
+
+  const globalWithout = buildGlobalPickerRows({ snapshot, now: NOW })
+  const globalWith = buildGlobalPickerRows({ snapshot, now: NOW, pins })
+  assert.deepEqual(
+    globalWith.map((row) => row.sessionID),
+    globalWithout.map((row) => row.sessionID),
+  )
+  assert.deepEqual(
+    globalWith.map((row) => [row.sessionID, row.pinned]),
+    [
+      ["ses_new", false],
+      ["ses_other", false],
+      ["ses_pin_old", true],
+      ["ses_pin_mid", true],
+    ],
+  )
+  assert.equal(globalWith.some((row) => row.sessionID === "ses_child"), false)
+  assert.equal(globalWith.some((row) => row.sessionID === "ses_arch"), false)
+  assert.equal(globalWith.some((row) => row.sessionID === "ses_global"), false)
+
+  const tieSnapshot = makeSnapshot({
+    projects: [makeProject("p1", "/a")],
+    sessions: [
+      makeSession("ses_b", "p1", "/a", NOW - 5_000),
+      makeSession("ses_a", "p1", "/a", NOW - 5_000),
+      makeSession("ses_new", "p1", "/a", NOW),
+    ],
+  })
+  const sorted = buildProjectPickerRows({
+    snapshot: tieSnapshot,
+    projectKey: "/a",
+    now: NOW,
+    pins: { projects: [], sessions: ["ses_b", "ses_a"] },
+  })
+  assert.deepEqual(sorted.map((row) => row.sessionID), ["ses_a", "ses_b", "ses_new"])
+})
+
+// @spec:pinning-and-recent-projects @ac:AC-51
+test("current unpinned project remains current and auto-expanded after pin changes", () => {
+  const snapshot = makeSnapshot({
+    projects: [
+      makeProject("pcur", "/mnt/c/cur", "Current"),
+      makeProject("ppin", "/mnt/c/pin", "Pinned"),
+      makeProject("pother", "/mnt/c/other", "Other"),
+    ],
+    sessions: [
+      makeSession("ses_cur", "pcur", "/mnt/c/cur", NOW - 3_000, { title: "Cur" }),
+      makeSession("ses_pin", "ppin", "/mnt/c/pin", NOW - 1_000, { title: "Pin" }),
+      makeSession("ses_other", "pother", "/mnt/c/other", NOW - 2_000, { title: "Other" }),
+    ],
+  })
+  const pins = { projects: ["/mnt/c/pin"], sessions: ["ses_other"] }
+  const view = buildTreeView(
+    treeInput({ snapshot, lastSessionID: "ses_cur", pins }),
+  )
+  assert.equal(view.currentKey, "/mnt/c/cur")
+  assert.equal(view.targetKey, "/mnt/c/cur")
+  assert.deepEqual(view.transient, { targetKey: "/mnt/c/cur", collapsedKey: undefined })
+  assert.deepEqual(
+    projectRowsOf(view).map((row) => [row.projectKey, row.pinned, row.current, row.expanded]),
+    [
+      ["/mnt/c/pin", true, false, false],
+      ["/mnt/c/cur", false, true, true],
+      ["/mnt/c/other", false, false, false],
+    ],
+  )
+  const collapsed = buildTreeView(
+    treeInput({
+      snapshot,
+      lastSessionID: "ses_cur",
+      pins,
+      prefs: { expanded: [], showAll: false },
+      transient: { targetKey: "/mnt/c/cur", collapsedKey: "/mnt/c/cur" },
+    }),
+  )
+  assert.equal(projectRowsOf(collapsed)[1].expanded, false)
+  assert.equal(projectRowsOf(collapsed)[1].current, true)
+  const changedPins = buildTreeView(
+    treeInput({
+      snapshot,
+      lastSessionID: "ses_cur",
+      pins: { projects: ["/mnt/c/cur"], sessions: ["ses_cur"] },
+      transient: collapsed.transient,
+    }),
+  )
+  assert.equal(changedPins.currentKey, "/mnt/c/cur")
+  assert.equal(projectRowsOf(changedPins)[1].expanded, false)
 })
