@@ -126,7 +126,7 @@ public static class UiRemainingNative {
     // the same process, e.g. a stale-row context menu) already has focus; this
     // avoids dismissing native menus before SendKeys ENTER.
     if (fg == hWnd || (fgPid != 0 && fgPid == pid)) {
-      if (-not IsZoomed(hWnd)) {
+      if (!IsZoomed(hWnd)) {
         ShowWindow(hWnd, 3);
       }
       return;
