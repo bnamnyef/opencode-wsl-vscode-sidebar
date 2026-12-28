@@ -1,30 +1,32 @@
 /**
- * Pure view-model layer: turns a snapshot + preferences + connection status
- * into stable rows for the native tree and both QuickPicks.
+ * Pure view-model layer: turns a snapshot + preferences + pins + connection
+ * status into stable rows for the native tree and both QuickPicks.
  *
  * This module never imports VS Code or any transport code. Icons are abstract
  * kinds; the adapter maps them to ThemeIcons and commands.
  *
  * Public API: `ViewStatus`, `TreeIconKind`, `RowAction`, nested `TreeRow`
- * types (project rows carry `children: TreeRow[]`), `TreeView`,
- * `TreeViewInput`, `buildTreeView`, `QuickPickRow`, `buildProjectPickerRows`,
- * `buildGlobalPickerRows`, `sanitizeSingleLine`, `sanitizeTitle`, `UNTITLED`,
- * `TITLE_MAX_LENGTH`.
+ * types, `TreeView`, `TreeViewInput`, `buildTreeView`, `QuickPickRow`,
+ * `buildProjectPickerRows`, `buildGlobalPickerRows`, `sanitizeSingleLine`,
+ * `sanitizeTitle`, `UNTITLED`, `TITLE_MAX_LENGTH`.
  *
  * TreeView contract:
- * - Loading (no snapshot yet): `message = "Loading sessions…"`, `rows = []`.
- *   Empty, first-error, offline and truncated states are status rows.
- * - Error with a stale snapshot: old snapshot rows are retained and a
- *   `status:offline` row is prepended; `status:error` appears only when there
- *   is no snapshot.
+ * - Loading/discovering (no snapshot yet): `message = "Loading sessions…"`,
+ *   `rows = []`; recovering without snapshot uses
+ *   `message = "Starting OpenCode service…"`. First error without snapshot
+ *   renders only the clickable `status:error` retry row.
+ * - With any snapshot (including empty) the root always contains fixed
+ *   `section:windows` followed by `section:wsl`; status rows precede sections,
+ *   live untruncated stale-pin rows follow sections, and the global footer is
+ *   last. An empty section contains a placeholder row.
  * - `transient` in the result is the reconciled transient state; the adapter
  *   must store it after every render and pass it back on the next call.
  * - Project rows carry nested `children` only when expanded; collapsed rows
  *   have `children: []`. `more` appears only for expanded projects with
- *   hidden sessions beyond the expanded limit.
+ *   hidden non-pinned sessions beyond the expanded limit.
  * - `currentKey` semantics: only the actual current project is marked
- *   current. With no current project the top project is auto-expanded via
- *   `autoExpandKey`/`targetKey` but is never marked current.
+ *   current. With no current project the first visible project is
+ *   auto-expanded via `autoExpandKey`/`targetKey` but is never marked current.
  * - Running flags are only trusted when `status === "live"`; degraded/error/
  *   loading/discovering snapshots render sessions as idle (unverified).
  * - Project rows have `action: { type: "none" }`; tree adapters use native
@@ -32,14 +34,18 @@
  */
 import {
   DEFAULT_SIDEBAR_LIMITS,
+  SIDEBAR_SECTION_ORDER,
   buildSidebarModel,
   currentProjectKey,
   groupSessions,
+  projectSectionForPath,
   timeAgo,
   type Prefs,
   type SessionLike,
+  type SidebarGroup,
   type SidebarLimits,
   type SidebarModel,
+  type SidebarSectionId,
 } from "./model.ts"
 import {
   activeCollapsedKey,
@@ -49,8 +55,15 @@ import {
 } from "./prefs.ts"
 import type { Snapshot } from "./contract.ts"
 import { resolveDirectoryTarget } from "./directory-actions.ts"
+import { findStalePins, parsePins, type Pins } from "./pins.ts"
 
-export type ViewStatus = "discovering" | "loading" | "live" | "degraded" | "error"
+export type ViewStatus =
+  | "discovering"
+  | "loading"
+  | "recovering"
+  | "live"
+  | "degraded"
+  | "error"
 
 export type TreeIconKind =
   | "project"
@@ -63,6 +76,10 @@ export type TreeIconKind =
   | "statusError"
   | "statusOffline"
   | "statusTruncated"
+  | "sectionWindows"
+  | "sectionWsl"
+  | "placeholder"
+  | "stalePin"
 
 export type RowAction =
   | { type: "openSession"; sessionID: string }
@@ -84,7 +101,8 @@ export type ProjectTreeRow = BaseTreeRow & {
   kind: "project"
   projectKey: string
   targetDirectory: string
-  contextValue: "opencode.project"
+  contextValue: "opencode.project" | "opencode.project.pinned"
+  pinned: boolean
   current: boolean
   expanded: boolean
   children: TreeRow[]
@@ -95,8 +113,9 @@ export type SessionTreeRow = BaseTreeRow & {
   sessionID: string
   projectKey: string
   running: boolean
+  pinned: boolean
   targetDirectory: string
-  contextValue: "opencode.session"
+  contextValue: "opencode.session" | "opencode.session.pinned"
 }
 
 export type MoreTreeRow = BaseTreeRow & {
@@ -117,19 +136,43 @@ export type StatusTreeRow = BaseTreeRow & {
   reason: StatusReason
 }
 
+export type SectionTreeRow = BaseTreeRow & {
+  kind: "section"
+  section: SidebarSectionId
+  contextValue: "opencode.section"
+  children: TreeRow[]
+}
+
+export type PlaceholderTreeRow = BaseTreeRow & {
+  kind: "placeholder"
+  section: SidebarSectionId
+}
+
+export type StalePinTreeRow = BaseTreeRow & {
+  kind: "stalePin"
+  pinKind: "project" | "session"
+  key: string
+  projectKey?: string
+  sessionID?: string
+  contextValue: "opencode.stalePin"
+}
+
 export type TreeRow =
+  | SectionTreeRow
+  | PlaceholderTreeRow
   | ProjectTreeRow
   | SessionTreeRow
   | MoreTreeRow
   | FooterTreeRow
   | StatusTreeRow
+  | StalePinTreeRow
 
 export type TreeView = {
   rows: TreeRow[]
   /** Value for `TreeView.message` (only set for initial loading). */
   message?: string
   currentKey?: string
-  /** Top project when there is no current project; never marked current. */
+  /** First visible project when there is no current project; never current. */
   autoExpandKey?: string
   /** `currentKey ?? autoExpandKey`: the transient-collapse target. */
   targetKey?: string
@@ -144,6 +187,7 @@ export type TreeViewInput = {
   status: ViewStatus
   lastSessionID?: string
   prefs: Prefs
+  pins?: Pins
   transient?: TransientExpansion
   now: number
   limits?: Partial<SidebarLimits>
@@ -202,25 +246,20 @@ function sessionTitles(title: string | undefined): { label: string; full: string
   return { label, full }
 }
 
-function sessionTooltip(fullTitle: string, projectKey: string, running: boolean): string {
-  return [
+function sessionTooltip(
+  fullTitle: string,
+  projectKey: string,
+  running: boolean,
+  pinned = false,
+): string {
+  const lines = [
     fullTitle,
     `Project: ${cleanText(projectKey)}`,
     `Status: ${running ? "Running" : "Idle"}`,
-    "Click to open in a new terminal",
-  ].join("\n")
-}
-
-function emptyRow(): StatusTreeRow {
-  return {
-    kind: "status",
-    reason: "empty",
-    id: "status:empty",
-    label: "No recent sessions",
-    tooltip: "No OpenCode sessions found in the loaded projects.",
-    icon: "statusEmpty",
-    action: { type: "none" },
-  }
+  ]
+  if (pinned) lines.push("Pinned")
+  lines.push("Click to open in a new terminal")
+  return lines.join("\n")
 }
 
 function firstErrorRow(reason: string): StatusTreeRow {
@@ -259,6 +298,56 @@ function truncatedRow(): StatusTreeRow {
   }
 }
 
+function placeholderRow(section: SidebarSectionId): PlaceholderTreeRow {
+  const label = section === "windows" ? "No Windows projects" : "No WSL projects"
+  return {
+    kind: "placeholder",
+    id: `placeholder:${section}`,
+    section,
+    label,
+    tooltip: label,
+    icon: "placeholder",
+    action: { type: "none" },
+  }
+}
+
+function sectionRow(section: SidebarSectionId, children: TreeRow[]): SectionTreeRow {
+  return {
+    kind: "section",
+    id: `section:${section}`,
+    section,
+    label: section === "windows" ? "Windows" : "WSL",
+    tooltip: section === "windows" ? "Windows projects" : "WSL projects",
+    icon: section === "windows" ? "sectionWindows" : "sectionWsl",
+    action: { type: "none" },
+    contextValue: "opencode.section",
+    children,
+  }
+}
+
+function stalePinRow(kind: "project" | "session", key: string): StalePinTreeRow {
+  const label = kind === "project" ? "Stale pinned project" : "Stale pinned session"
+  const tooltip =
+    kind === "project"
+      ? `Stale pinned project: ${cleanText(key)}`
+      : `Stale pinned session: ${cleanText(key)}`
+  const row: StalePinTreeRow = {
+    kind: "stalePin",
+    id: `stalePin:${kind}:${key}`,
+    pinKind: kind,
+    key,
+    label,
+    description: sanitizeSingleLine(key, TITLE_MAX_LENGTH, key),
+    tooltip,
+    icon: "stalePin",
+    action: { type: "none" },
+    contextValue: "opencode.stalePin",
+  }
+  if (kind === "project") row.projectKey = key
+  else row.sessionID = key
+  return row
+}
+
 function errorReason(input: TreeViewInput): string {
   return sanitizeSingleLine(
     input.errorMessage,
@@ -271,8 +360,8 @@ function errorReason(input: TreeViewInput): string {
  * Build the nested tree rows for one render pass.
  *
  * The presenter derives the current project, auto-expand target, effective
- * expanded set, reconciled transient state, and sidebar model from the
- * snapshot/preferences in one call. Project rows own nested child rows.
+ * expanded set, reconciled transient state, and dual-section sidebar model
+ * from the snapshot/preferences/pins in one call.
  */
 export function buildTreeView(input: TreeViewInput): TreeView {
   const snapshot = input.snapshot
@@ -288,22 +377,20 @@ export function buildTreeView(input: TreeViewInput): TreeView {
     }
     return {
       rows: [],
-      message: "Loading sessions…",
+      message:
+        input.status === "recovering"
+          ? "Starting OpenCode service…"
+          : "Loading sessions…",
       transient,
       expandedKeys: [],
     }
   }
 
+  const pins = parsePins(input.pins)
   const currentKey = currentProjectKey(input.lastSessionID, {
     sessions: snapshot.sessions,
     projects: snapshot.projects,
   })
-  const orderedGroups = groupSessions(snapshot.sessions, snapshot.projects, currentKey)
-  const autoExpandKey = currentKey === undefined ? orderedGroups[0]?.key : undefined
-  const targetKey = currentKey ?? autoExpandKey
-  const transient = reconcileTransient(input.transient ?? {}, targetKey)
-  const collapsedKey = activeCollapsedKey(transient, targetKey)
-  const expandedKeys = effectiveExpandedForTarget(input.prefs, targetKey, collapsedKey)
   const limits: SidebarLimits = { ...DEFAULT_SIDEBAR_LIMITS, ...input.limits }
 
   // Running state is only authoritative while the live stream is healthy.
@@ -311,6 +398,27 @@ export function buildTreeView(input: TreeViewInput): TreeView {
   // the snapshot itself.
   const runningIDs: ReadonlySet<string> =
     input.status === "live" ? snapshot.runningIDs : UNVERIFIED_RUNNING_IDS
+
+  const preliminary = buildSidebarModel({
+    sessions: snapshot.sessions,
+    projects: snapshot.projects,
+    currentKey,
+    runningIDs,
+    prefs: input.prefs,
+    now: input.now,
+    limits,
+    pins,
+  })
+  const autoExpandKey = currentKey === undefined ? preliminary.groups[0]?.key : undefined
+  const targetKey = currentKey ?? autoExpandKey
+  const transient = reconcileTransient(input.transient ?? {}, targetKey)
+  const collapsedKey = activeCollapsedKey(transient, targetKey)
+  const expandedKeys = effectiveExpandedForTarget(
+    input.prefs,
+    targetKey,
+    collapsedKey,
+  )
+
   const model = buildSidebarModel({
     sessions: snapshot.sessions,
     projects: snapshot.projects,
@@ -319,6 +427,7 @@ export function buildTreeView(input: TreeViewInput): TreeView {
     prefs: { expanded: expandedKeys, showAll: input.prefs.showAll },
     now: input.now,
     limits,
+    pins,
   })
 
   const sessionByID = new Map<string, SessionLike>()
@@ -331,86 +440,111 @@ export function buildTreeView(input: TreeViewInput): TreeView {
   if (offline) rows.push(offlineRow(reason))
   if (snapshot.truncated) rows.push(truncatedRow())
 
-  if (model.groups.length === 0) {
-    if (!offline) rows.push(emptyRow())
-  } else {
-    for (const group of model.groups) {
-      const expanded = expandedKeys.includes(group.key)
-      const projectName = sanitizeSingleLine(group.name, TITLE_MAX_LENGTH, "(unnamed)")
-      const children: TreeRow[] = []
+  const buildProjectRow = (group: SidebarGroup): ProjectTreeRow => {
+    const expanded = expandedKeys.includes(group.key)
+    const projectName = sanitizeSingleLine(group.name, TITLE_MAX_LENGTH, "(unnamed)")
+    const children: TreeRow[] = []
 
-      if (expanded) {
-        for (const session of group.sessions) {
-          const titles = sessionTitles(session.title)
-          const source = sessionByID.get(session.id)
-          const targetDirectory =
-            resolveDirectoryTarget({
-              kind: "session",
-              projectKey: group.key,
-              location: source?.location,
-            }) ?? group.key
-          children.push({
+    if (expanded) {
+      for (const session of group.sessions) {
+        const titles = sessionTitles(session.title)
+        const source = sessionByID.get(session.id)
+        const targetDirectory =
+          resolveDirectoryTarget({
             kind: "session",
-            id: `session:${session.id}`,
-            sessionID: session.id,
             projectKey: group.key,
-            label: titles.label,
-            description: session.time,
-            tooltip: sessionTooltip(titles.full, group.key, session.running),
-            icon: session.running ? "sessionRunning" : "sessionIdle",
-            action: { type: "openSession", sessionID: session.id },
-            running: session.running,
-            targetDirectory,
-            contextValue: "opencode.session",
-          })
-        }
-
-        if (group.hidden > 0) {
-          children.push({
-            kind: "more",
-            id: `more:${group.key}`,
-            projectKey: group.key,
-            label: `… ${group.hidden} more`,
-            tooltip: `Show all sessions in ${projectName}`,
-            icon: "more",
-            action: { type: "openProjectPicker", projectKey: group.key },
-            hidden: group.hidden,
-          })
-        }
+            location: source?.location,
+          }) ?? group.key
+        const baseTooltip = sessionTooltip(
+          titles.full,
+          group.key,
+          session.running,
+          session.pinned,
+        )
+        children.push({
+          kind: "session",
+          id: `session:${session.id}`,
+          sessionID: session.id,
+          projectKey: group.key,
+          label: titles.label,
+          description: session.pinned ? `${session.time} · Pinned` : session.time,
+          tooltip: baseTooltip,
+          icon: session.running ? "sessionRunning" : "sessionIdle",
+          action: { type: "openSession", sessionID: session.id },
+          running: session.running,
+          pinned: session.pinned,
+          targetDirectory,
+          contextValue: session.pinned
+            ? "opencode.session.pinned"
+            : "opencode.session",
+        })
       }
 
-      rows.push({
-        kind: "project",
-        id: `project:${group.key}`,
-        projectKey: group.key,
-        targetDirectory: group.key,
-        contextValue: "opencode.project",
-        label: projectName,
-        description: timeAgo(group.updated, input.now),
-        tooltip: cleanText(group.key),
-        icon: group.key === currentKey ? "projectCurrent" : "project",
-        action: { type: "none" },
-        current: group.key === currentKey,
-        expanded,
-        children,
-      })
+      if (group.hidden > 0) {
+        children.push({
+          kind: "more",
+          id: `more:${group.key}`,
+          projectKey: group.key,
+          label: `… ${group.hidden} more`,
+          tooltip: `Show all sessions in ${projectName}`,
+          icon: "more",
+          action: { type: "openProjectPicker", projectKey: group.key },
+          hidden: group.hidden,
+        })
+      }
     }
 
-    if (model.totalProjects > limits.projects) {
-      rows.push({
-        kind: "footer",
-        id: "footer:showAll",
-        showAll: model.showAll,
-        label: model.showAll
-          ? `Show recent ${limits.projects}`
-          : `Show all ${model.totalProjects} projects`,
-        tooltip: model.showAll
-          ? `Show only the ${limits.projects} most recent projects`
-          : `Show all ${model.totalProjects} projects with sessions`,
-        icon: "footer",
-        action: { type: "toggleShowAll" },
-      })
+    const relative = timeAgo(group.updated, input.now)
+    const tooltip = group.pinned
+      ? `${cleanText(group.key)}\nPinned`
+      : cleanText(group.key)
+    return {
+      kind: "project",
+      id: `project:${group.key}`,
+      projectKey: group.key,
+      targetDirectory: group.key,
+      contextValue: group.pinned ? "opencode.project.pinned" : "opencode.project",
+      pinned: group.pinned,
+      label: projectName,
+      description: group.pinned ? `${relative} · Pinned` : relative,
+      tooltip,
+      icon: group.key === currentKey ? "projectCurrent" : "project",
+      action: { type: "none" },
+      current: group.key === currentKey,
+      expanded,
+      children,
     }
+  }
+
+  for (const section of SIDEBAR_SECTION_ORDER) {
+    const sectionModel = model.sections[section]
+    const children: TreeRow[] =
+      sectionModel.groups.length === 0
+        ? [placeholderRow(section)]
+        : sectionModel.groups.map(buildProjectRow)
+    rows.push(sectionRow(section, children))
+  }
+
+  if (input.status === "live" && !snapshot.truncated) {
+    const stale = findStalePins(pins, snapshot)
+    for (const key of stale.projects) rows.push(stalePinRow("project", key))
+    for (const id of stale.sessions) rows.push(stalePinRow("session", id))
+  }
+
+  if (model.totalProjects > limits.projects) {
+    rows.push({
+      kind: "footer",
+      id: "footer:showAll",
+      showAll: model.showAll,
+      label: model.showAll
+        ? `Show recent ${limits.projects}`
+        : `Show all ${model.totalProjects} projects`,
+      tooltip: model.showAll
+        ? `Show only the ${limits.projects} most recent projects`
+        : `Show all ${model.totalProjects} projects with sessions`,
+      icon: "footer",
+      action: { type: "toggleShowAll" },
+    })
   }
 
   return {
@@ -435,6 +569,7 @@ export type QuickPickRow = {
   tooltip: string
   icon: QuickPickIconKind
   running: boolean
+  pinned: boolean
   time: string
   /** Raw canonical identity used for project lookups/actions. */
   projectKey: string
@@ -448,24 +583,30 @@ function pickerRow(
   projectKey: string,
   projectName: string,
   running: boolean,
+  pinned: boolean,
   now: number,
   includeProject: boolean,
 ): QuickPickRow {
   const titles = sessionTitles(session.title)
   const relative = timeAgo(session.time.updated, now)
   const safeProject = sanitizeSingleLine(projectName, TITLE_MAX_LENGTH, "(unnamed)")
+  const markers: string[] = []
+  if (running) markers.push("Running")
+  if (pinned) markers.push("Pinned")
+  const suffix = markers.length > 0 ? ` · ${markers.join(" · ")}` : ""
   const description = includeProject
-    ? `${safeProject} · ${relative}${running ? " · Running" : ""}`
-    : `${relative}${running ? " · Running" : ""}`
+    ? `${safeProject} · ${relative}${suffix}`
+    : `${relative}${suffix}`
   return {
     id: `session:${session.id}`,
     sessionID: session.id,
     label: titles.label,
     description,
     detail: cleanText(projectKey),
-    tooltip: sessionTooltip(titles.full, projectKey, running),
+    tooltip: sessionTooltip(titles.full, projectKey, running, pinned),
     icon: running ? "sessionRunning" : "sessionIdle",
     running,
+    pinned,
     time: relative,
     projectKey,
     projectName: safeProject,
@@ -474,26 +615,37 @@ function pickerRow(
 }
 
 /**
- * Rows for one project's QuickPick: every session in that project, newest
- * first, regardless of the 3/10 tree limits or whether the project is among
- * the visible six.
+ * Rows for one project's QuickPick: all pinned sessions first, then all
+ * unpinned sessions (each newest first, id ascending on ties), regardless of
+ * the 3/10 tree limits or whether the project is among the visible recent
+ * projects.
  */
 export function buildProjectPickerRows(input: {
   snapshot?: Snapshot
   projectKey: string
   now: number
+  pins?: Pins
 }): QuickPickRow[] {
   const snapshot = input.snapshot
   if (!snapshot) return []
-  const groups = groupSessions(snapshot.sessions, snapshot.projects)
+  const pins = parsePins(input.pins)
+  const pinnedIDs = new Set(pins.sessions)
+  const groups = groupSessions(snapshot.sessions, snapshot.projects).filter(
+    (group) => projectSectionForPath(group.key) !== undefined,
+  )
   const group = groups.find((candidate) => candidate.key === input.projectKey)
   if (!group) return []
-  return group.sessions.map((session) =>
+  const ordered = [
+    ...group.sessions.filter((session) => pinnedIDs.has(session.id)),
+    ...group.sessions.filter((session) => !pinnedIDs.has(session.id)),
+  ]
+  return ordered.map((session) =>
     pickerRow(
       session,
       group.key,
       group.name,
       snapshot.runningIDs.has(session.id),
+      pinnedIDs.has(session.id),
       input.now,
       false,
     ),
@@ -503,14 +655,20 @@ export function buildProjectPickerRows(input: {
 /**
  * Rows for the global QuickPick: all eligible sessions across all projects,
  * newest `time.updated` first; ties break by project key then session id.
+ * Pinned sessions are marked but never reorder this list.
  */
 export function buildGlobalPickerRows(input: {
   snapshot?: Snapshot
   now: number
+  pins?: Pins
 }): QuickPickRow[] {
   const snapshot = input.snapshot
   if (!snapshot) return []
-  const groups = groupSessions(snapshot.sessions, snapshot.projects)
+  const pins = parsePins(input.pins)
+  const pinnedIDs = new Set(pins.sessions)
+  const groups = groupSessions(snapshot.sessions, snapshot.projects).filter(
+    (group) => projectSectionForPath(group.key) !== undefined,
+  )
   const entries: Array<{ session: SessionLike; projectKey: string; projectName: string }> = []
   for (const group of groups) {
     for (const session of group.sessions) {
@@ -529,6 +687,7 @@ export function buildGlobalPickerRows(input: {
       projectKey,
       projectName,
       snapshot.runningIDs.has(session.id),
+      pinnedIDs.has(session.id),
       input.now,
       true,
     ),

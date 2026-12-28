@@ -24,7 +24,13 @@ import {
   type TreeView,
 } from "../core/presenter.ts"
 import type { Coordinator } from "../core/coordinator.ts"
-import { localizeTreeLabel, localizeTooltip } from "./l10n.ts"
+import type { PinsStore } from "./pins-store.ts"
+import {
+  localizeDescription,
+  localizeMessage,
+  localizeTreeLabel,
+  localizeTooltip,
+} from "./l10n.ts"
 
 export const TREE_VIEW_ID = "opencodeProjects.projects"
 export const PREFS_STORAGE_KEY = "opencodeProjects.prefs"
@@ -42,6 +48,7 @@ export type TreeControllerHost = {
   coordinator: Pick<Coordinator, "getState" | "notifyFocus">
   globalState: Pick<vscode.Memento, "get" | "update">
   workspaceState: Pick<vscode.Memento, "get">
+  pins: PinsStore
   now?: () => number
 }
 
@@ -78,10 +85,17 @@ function iconFor(kind: TreeIconKind): vscode.ThemeIcon {
       return new vscode.ThemeIcon("error", new vscode.ThemeColor("editorError.foreground"))
     case "statusOffline":
     case "statusTruncated":
+    case "stalePin":
       return new vscode.ThemeIcon(
         "warning",
         new vscode.ThemeColor("editorWarning.foreground"),
       )
+    case "sectionWindows":
+      return new vscode.ThemeIcon("window")
+    case "sectionWsl":
+      return new vscode.ThemeIcon("terminal")
+    case "placeholder":
+      return new vscode.ThemeIcon("info")
   }
   return new vscode.ThemeIcon("circle-outline")
 }
@@ -116,6 +130,7 @@ export class ProjectsTreeController
   private readonly coordinator: Pick<Coordinator, "getState" | "notifyFocus">
   private readonly globalState: Pick<vscode.Memento, "get" | "update">
   private readonly workspaceState: Pick<vscode.Memento, "get">
+  private readonly pins: PinsStore
   private readonly now: () => number
   private readonly emitter = new vscode.EventEmitter<TreeNode | undefined>()
   private readonly treeView: vscode.TreeView<TreeNode>
@@ -136,6 +151,7 @@ export class ProjectsTreeController
     this.coordinator = host.coordinator
     this.globalState = host.globalState
     this.workspaceState = host.workspaceState
+    this.pins = host.pins
     this.now = host.now ?? (() => Date.now())
     this.prefs = parsePrefs(this.globalState.get(PREFS_STORAGE_KEY))
     this.onDidChangeTreeData = this.emitter.event
@@ -187,6 +203,7 @@ export class ProjectsTreeController
       status: state.status,
       lastSessionID,
       prefs: this.prefs,
+      pins: this.pins.read(),
       transient: this.transient,
       now: this.now(),
       errorMessage: state.errorMessage,
@@ -209,7 +226,7 @@ export class ProjectsTreeController
       node.parent = parent
       node.children = []
       nextNodes.set(node.id, node)
-      if (row.kind === "project") {
+      if (row.kind === "project" || row.kind === "section") {
         node.children = row.children.map((child) => buildNode(child, node))
       }
       return node
@@ -218,7 +235,8 @@ export class ProjectsTreeController
     this.nodes = nextNodes
     this.rootNodes = roots
 
-    this.treeView.message = view.message
+    this.treeView.message =
+      view.message === undefined ? undefined : localizeMessage(view.message)
     this.emitter.fire(undefined)
 
     if (allowReveal) {
@@ -236,7 +254,9 @@ export class ProjectsTreeController
   getTreeItem(element: TreeNode): vscode.TreeItem {
     const row = element.row
     let collapsibleState = vscode.TreeItemCollapsibleState.None
-    if (row.kind === "project") {
+    if (row.kind === "section") {
+      collapsibleState = vscode.TreeItemCollapsibleState.Expanded
+    } else if (row.kind === "project") {
       collapsibleState = row.expanded
         ? vscode.TreeItemCollapsibleState.Expanded
         : vscode.TreeItemCollapsibleState.Collapsed
@@ -244,15 +264,22 @@ export class ProjectsTreeController
 
     const item = new vscode.TreeItem(localizeTreeLabel(row.label), collapsibleState)
     item.id = element.id
-    if (row.description !== undefined) item.description = row.description
+    if (row.description !== undefined) {
+      item.description = localizeDescription(row.description)
+    }
     item.tooltip = localizeTooltip(row.tooltip)
     item.iconPath = iconFor(row.icon)
-    if (row.kind === "project" || row.kind === "session") {
+    if (
+      row.kind === "project" ||
+      row.kind === "session" ||
+      row.kind === "section" ||
+      row.kind === "stalePin"
+    ) {
       item.contextValue = row.contextValue
     }
 
-    // Project rows deliberately rely on native disclosure and never get a command.
-    if (row.kind !== "project") {
+    // Project and section rows rely on native disclosure and never get a command.
+    if (row.kind !== "project" && row.kind !== "section") {
       const command = commandFor(row.action, row.label)
       if (command !== undefined) item.command = command
     }

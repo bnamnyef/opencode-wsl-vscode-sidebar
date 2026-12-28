@@ -37,6 +37,11 @@ type MessageRule = {
   render: (match: RegExpMatchArray) => string
 }
 
+const STATIC_MESSAGES = new Set([
+  "Loading sessions…",
+  "Starting OpenCode service…",
+])
+
 const MESSAGE_RULES: MessageRule[] = [
   {
     pattern: /^OpenCode: invalid target path \(invalid: (.+)\)\.$/,
@@ -72,6 +77,7 @@ export function localizeMessage(message: string): string {
     const match = message.match(rule.pattern)
     if (match) return rule.render(match)
   }
+  if (STATIC_MESSAGES.has(message)) return t(message)
   if (message.startsWith("OpenCode:")) return t(message)
   return message
 }
@@ -82,7 +88,13 @@ export function localizeTreeLabel(label: string): string {
     label === "No recent sessions" ||
     label === "OpenCode unavailable · Retry" ||
     label === "Offline — showing last loaded sessions · Retry" ||
-    label === "Session list truncated"
+    label === "Session list truncated" ||
+    label === "No Windows projects" ||
+    label === "No WSL projects" ||
+    label === "Windows" ||
+    label === "WSL" ||
+    label === "Stale pinned project" ||
+    label === "Stale pinned session"
   ) {
     return t(label)
   }
@@ -93,6 +105,14 @@ export function localizeTreeLabel(label: string): string {
   match = /^Show recent (\d+)$/.exec(label)
   if (match) return t("Show recent {0}", match[1])
   return label
+}
+
+/** Localize the trailing `Pinned` marker in row descriptions. */
+export function localizeDescription(description: string): string {
+  return description
+    .split(" · ")
+    .map((segment) => (segment === "Pinned" ? t("Pinned") : segment))
+    .join(" · ")
 }
 
 /** Localize tooltip lines produced by the presenter without touching data. */
@@ -106,6 +126,11 @@ export function localizeTooltip(tooltip: string): string {
         line === "Showing the last loaded sessions." ||
         line === "Status: Running" ||
         line === "Status: Idle" ||
+        line === "Pinned" ||
+        line === "Windows projects" ||
+        line === "WSL projects" ||
+        line === "No Windows projects" ||
+        line === "No WSL projects" ||
         line === "Click to open in a new terminal"
       ) {
         return t(line)
@@ -113,7 +138,11 @@ export function localizeTooltip(tooltip: string): string {
       if (line.startsWith("Project: ")) {
         return t("Project: {0}", line.slice("Project: ".length))
       }
-      let match = /^Show only the (\d+) most recent projects$/.exec(line)
+      let match = /^Stale pinned project: (.+)$/.exec(line)
+      if (match) return t("Stale pinned project: {0}", match[1])
+      match = /^Stale pinned session: (.+)$/.exec(line)
+      if (match) return t("Stale pinned session: {0}", match[1])
+      match = /^Show only the (\d+) most recent projects$/.exec(line)
       if (match) return t("Show only the {0} most recent projects", match[1])
       match = /^Show all (\d+) projects with sessions$/.exec(line)
       if (match) return t("Show all {0} projects with sessions", match[1])

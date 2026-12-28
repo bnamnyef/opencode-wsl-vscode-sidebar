@@ -14,6 +14,7 @@ import {
 import { registerCommands } from "./commands.ts"
 import { createDirectoryTargetPorts } from "./directory-targets.ts"
 import { createTerminalLauncher } from "./terminal.ts"
+import { createPinsStore } from "./pins-store.ts"
 import { ProjectsTreeController } from "./tree.ts"
 
 const CONFIG_SECTION = "opencodeProjects"
@@ -53,10 +54,12 @@ export function activate(context: vscode.ExtensionContext): void {
     getConfiguredDistro: () => readStringSetting("distro"),
     getConfiguredOpencodePath: () => readStringSetting("opencodePath"),
   })
+  const pinsStore = createPinsStore(context.globalState)
   const tree = new ProjectsTreeController({
     coordinator,
     globalState: context.globalState,
     workspaceState: context.workspaceState,
+    pins: pinsStore,
   })
   const commandsDisposable = registerCommands({
     coordinator,
@@ -64,6 +67,7 @@ export function activate(context: vscode.ExtensionContext): void {
     terminal,
     workspaceState: context.workspaceState,
     directoryTargets,
+    pins: pinsStore,
   })
 
   // Subscribe before start so the initial discovering/loading/live transitions

@@ -11,6 +11,11 @@
   "command.toggleShowAll.title": "Toggle Show All Projects",
   "command.openTargetCurrentWindow.title": "Open Target in Current Window Terminal",
   "command.openTargetNewWindow.title": "Connect Target in New Window",
+  "command.pinProject.title": "Pin Project",
+  "command.unpinProject.title": "Unpin Project",
+  "command.pinSession.title": "Pin Session",
+  "command.unpinSession.title": "Unpin Session",
+  "command.removePinnedItem.title": "Remove Stale Pin",
   "config.title": "OpenCode WSL Sidebar",
   "config.distro.description": "WSL distribution name used for OpenCode discovery and terminals. Leave empty to use the default WSL distribution.",
   "config.opencodePath.description": "Absolute path to the `opencode` executable inside WSL. Leave empty to resolve it once through a WSL login shell."

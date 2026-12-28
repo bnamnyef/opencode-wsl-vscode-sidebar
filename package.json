@@ -2,7 +2,7 @@
   "name": "opencode-wsl-vscode-sidebar",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "publisher": "lobmag",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
@@ -98,6 +98,36 @@
         "title": "%command.openTargetNewWindow.title%",
         "category": "OpenCode",
         "icon": "$(link-external)"
+      },
+      {
+        "command": "opencodeProjects.pinProject",
+        "title": "%command.pinProject.title%",
+        "category": "OpenCode",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "opencodeProjects.unpinProject",
+        "title": "%command.unpinProject.title%",
+        "category": "OpenCode",
+        "icon": "$(close)"
+      },
+      {
+        "command": "opencodeProjects.pinSession",
+        "title": "%command.pinSession.title%",
+        "category": "OpenCode",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "opencodeProjects.unpinSession",
+        "title": "%command.unpinSession.title%",
+        "category": "OpenCode",
+        "icon": "$(close)"
+      },
+      {
+        "command": "opencodeProjects.removePinnedItem",
+        "title": "%command.removePinnedItem.title%",
+        "category": "OpenCode",
+        "icon": "$(close)"
       }
     ],
     "menus": {
@@ -116,6 +146,26 @@
         },
         {
           "command": "opencodeProjects.openTargetNewWindow",
+          "when": "false"
+        },
+        {
+          "command": "opencodeProjects.pinProject",
+          "when": "false"
+        },
+        {
+          "command": "opencodeProjects.unpinProject",
+          "when": "false"
+        },
+        {
+          "command": "opencodeProjects.pinSession",
+          "when": "false"
+        },
+        {
+          "command": "opencodeProjects.unpinSession",
+          "when": "false"
+        },
+        {
+          "command": "opencodeProjects.removePinnedItem",
           "when": "false"
         }
       ],
@@ -151,6 +201,56 @@
           "command": "opencodeProjects.openTargetNewWindow",
           "when": "view == opencodeProjects.projects && viewItem =~ /^opencode\\.(project|session)(\\.pinned)?$/",
           "group": "1_open@2"
+        },
+        {
+          "command": "opencodeProjects.pinProject",
+          "when": "view == opencodeProjects.projects && viewItem == opencode.project",
+          "group": "inline@3"
+        },
+        {
+          "command": "opencodeProjects.unpinProject",
+          "when": "view == opencodeProjects.projects && viewItem == opencode.project.pinned",
+          "group": "inline@3"
+        },
+        {
+          "command": "opencodeProjects.pinSession",
+          "when": "view == opencodeProjects.projects && viewItem == opencode.session",
+          "group": "inline@3"
+        },
+        {
+          "command": "opencodeProjects.unpinSession",
+          "when": "view == opencodeProjects.projects && viewItem == opencode.session.pinned",
+          "group": "inline@3"
+        },
+        {
+          "command": "opencodeProjects.removePinnedItem",
+          "when": "view == opencodeProjects.projects && viewItem == opencode.stalePin",
+          "group": "inline@1"
+        },
+        {
+          "command": "opencodeProjects.pinProject",
+          "when": "view == opencodeProjects.projects && viewItem == opencode.project",
+          "group": "2_pin@1"
+        },
+        {
+          "command": "opencodeProjects.unpinProject",
+          "when": "view == opencodeProjects.projects && viewItem == opencode.project.pinned",
+          "group": "2_pin@1"
+        },
+        {
+          "command": "opencodeProjects.pinSession",
+          "when": "view == opencodeProjects.projects && viewItem == opencode.session",
+          "group": "2_pin@1"
+        },
+        {
+          "command": "opencodeProjects.unpinSession",
+          "when": "view == opencodeProjects.projects && viewItem == opencode.session.pinned",
+          "group": "2_pin@1"
+        },
+        {
+          "command": "opencodeProjects.removePinnedItem",
+          "when": "view == opencodeProjects.projects && viewItem == opencode.stalePin",
+          "group": "1_remove@1"
         }
       ]
     },

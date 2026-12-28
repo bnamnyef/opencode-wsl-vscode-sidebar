@@ -17,10 +17,16 @@ import {
   type DirectoryActionMode,
   type DirectoryActionPorts,
 } from "../core/directory-actions.ts"
+import {
+  planPinCommand,
+  type PinCommandOperation,
+} from "../core/pin-commands.ts"
+import { serializePins } from "../core/pins.ts"
 import { pickGlobalSession, pickProjectSession } from "./pickers.ts"
 import type { TerminalLauncher } from "./terminal.ts"
 import { UNTRUSTED_WORKSPACE_MESSAGE } from "./terminal.ts"
 import { LAST_SESSION_KEY } from "./tree.ts"
+import type { PinsStore } from "./pins-store.ts"
 import { localizeMessage } from "./l10n.ts"
 
 export const COMMAND_IDS = {
@@ -32,11 +38,16 @@ export const COMMAND_IDS = {
   toggleShowAll: "opencodeProjects.toggleShowAll",
   openTargetCurrentWindow: "opencodeProjects.openTargetCurrentWindow",
   openTargetNewWindow: "opencodeProjects.openTargetNewWindow",
+  pinProject: "opencodeProjects.pinProject",
+  unpinProject: "opencodeProjects.unpinProject",
+  pinSession: "opencodeProjects.pinSession",
+  unpinSession: "opencodeProjects.unpinSession",
+  removePinnedItem: "opencodeProjects.removePinnedItem",
 } as const
 
 export type CommandsCoordinator = Pick<
   Coordinator,
-  "getSnapshot" | "getLaunchConfig" | "sessionExists" | "refresh" | "retry"
+  "getState" | "getSnapshot" | "getLaunchConfig" | "sessionExists" | "refresh" | "retry"
 >
 
 export type CommandsTree = {
@@ -50,6 +61,7 @@ export type CommandHost = {
   terminal: TerminalLauncher
   workspaceState: Pick<vscode.Memento, "update">
   directoryTargets: DirectoryActionPorts
+  pins: PinsStore
 }
 
 function fireAndForget(promise: Promise<void> | PromiseLike<void> | void): void {
@@ -229,7 +241,7 @@ export function registerCommands(host: CommandHost): vscode.Disposable {
       info("OpenCode: sessions are not loaded yet.")
       return
     }
-    const selection = await pickGlobalSession(snapshot, Date.now())
+    const selection = await pickGlobalSession(snapshot, Date.now(), host.pins.read())
     if (selection.kind === "cancelled") return
     if (selection.kind === "unavailable") {
       info("OpenCode: no sessions available.")
@@ -249,7 +261,12 @@ export function registerCommands(host: CommandHost): vscode.Disposable {
       info("OpenCode: sessions are not loaded yet.")
       return
     }
-    const selection = await pickProjectSession(snapshot, projectKey, Date.now())
+    const selection = await pickProjectSession(
+      snapshot,
+      projectKey,
+      Date.now(),
+      host.pins.read(),
+    )
     if (selection.kind === "cancelled") return
     if (selection.kind === "unavailable") {
       info("OpenCode: no sessions available for this project.")
@@ -276,6 +293,61 @@ export function registerCommands(host: CommandHost): vscode.Disposable {
 
   async function toggleShowAllCommand(): Promise<void> {
     await host.tree.toggleShowAll()
+  }
+
+  function pinInvalidWarning(operation: PinCommandOperation): string {
+    switch (operation) {
+      case "pinProject":
+      case "unpinProject":
+        return "OpenCode: invalid project."
+      case "pinSession":
+      case "unpinSession":
+        return "OpenCode: invalid session."
+      case "removePinnedItem":
+        return "OpenCode: invalid pin."
+    }
+  }
+
+  async function applyPinOperation(
+    operation: PinCommandOperation,
+    arg?: unknown,
+  ): Promise<void> {
+    const state = host.coordinator.getState()
+    const snapshot = state.snapshot ?? host.coordinator.getSnapshot()
+    const plan = planPinCommand({
+      operation,
+      arg,
+      pins: host.pins.read(),
+      snapshot,
+      status: state.status,
+    })
+    if (plan.kind === "invalid") {
+      warn(pinInvalidWarning(operation))
+      return
+    }
+    if (plan.kind === "noop") return
+    await host.pins.write(serializePins(plan.pins))
+    host.tree.render()
+  }
+
+  async function pinProjectCommand(arg?: unknown): Promise<void> {
+    await applyPinOperation("pinProject", arg)
+  }
+
+  async function unpinProjectCommand(arg?: unknown): Promise<void> {
+    await applyPinOperation("unpinProject", arg)
+  }
+
+  async function pinSessionCommand(arg?: unknown): Promise<void> {
+    await applyPinOperation("pinSession", arg)
+  }
+
+  async function unpinSessionCommand(arg?: unknown): Promise<void> {
+    await applyPinOperation("unpinSession", arg)
+  }
+
+  async function removePinnedItemCommand(arg?: unknown): Promise<void> {
+    await applyPinOperation("removePinnedItem", arg)
   }
 
   async function openTargetCommand(
@@ -319,6 +391,26 @@ export function registerCommands(host: CommandHost): vscode.Disposable {
     vscode.commands.registerCommand(
       COMMAND_IDS.openTargetNewWindow,
       safe((arg?: unknown) => openTargetCommand("new-window", arg)),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.pinProject,
+      safe(pinProjectCommand),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.unpinProject,
+      safe(unpinProjectCommand),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.pinSession,
+      safe(pinSessionCommand),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.unpinSession,
+      safe(unpinSessionCommand),
+    ),
+    vscode.commands.registerCommand(
+      COMMAND_IDS.removePinnedItem,
+      safe(removePinnedItemCommand),
     ),
   ]
   return vscode.Disposable.from(...registrations)
